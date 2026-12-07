@@ -1,4 +1,5 @@
 name: Personal AI Desktop · Windows baseline
+run-name: Windows baseline · ${{ inputs.build_installer && 'unsigned installer' || 'build and checks' }}
 
 on:
   workflow_dispatch:
