@@ -95,6 +95,13 @@ export interface DesktopUpdatePresentation {
 }
 
 /** Product documents cannot supply update versions, package URLs, or installation authorization. */
+/** Standalone release operations on the product renderer's trusted IPC. */
+export const PERSONAL_UPDATES_IPC = {
+  status: 'personal-desktop:updates-status',
+  action: 'personal-desktop:updates-action',
+  changed: 'personal-desktop:updates-changed',
+} as const
+
 export interface DshDesktopProductApi {
   readonly fileActions: DesktopFileActions
   readonly protocolVersion: 1

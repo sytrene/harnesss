@@ -74,3 +74,20 @@ export interface DesktopChannelBridge {
    */
   subscribe(listener: (state: DesktopChannelState) => void): () => void
 }
+
+/** Independent release channel status passed from the trusted Desktop main process. */
+export interface StandaloneUpdateState {
+  readonly phase: 'idle' | 'checking' | 'check-failed' | 'unavailable' | 'current' | 'available' |
+    'downloading' | 'download-failed' | 'ready'
+  readonly currentVersion: string
+  readonly latestVersion?: string
+  readonly notes?: string
+  readonly progress?: number
+}
+
+/** Standalone-only release operations. A regular Harness host returns no state. */
+export interface StandaloneUpdateBridge {
+  status(): Promise<StandaloneUpdateState | null>
+  action(action: 'check' | 'download' | 'install' | 'releases'): Promise<void>
+  subscribe(listener: (state: StandaloneUpdateState) => void): () => void
+}

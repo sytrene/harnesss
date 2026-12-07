@@ -38,7 +38,7 @@ import { installDesktopFileDrag } from './file-drag.ts'
 import { installDesktopDirectoryPicker } from './directory-picker.ts'
 import { installMicrophonePermissions } from './microphone-permissions.ts'
 import { DesktopBackendController } from './backend-controller.ts'
-import { DESKTOP_IPC, SCHEME, assertDesktopSender, type DesktopUpdateState } from './ipc.ts'
+import { DESKTOP_IPC, PERSONAL_UPDATES_IPC, SCHEME, assertDesktopSender, type DesktopUpdateState } from './ipc.ts'
 import { readDeviceInfo } from './device-info.ts'
 import { desktopUpdateReadyConfirmation, formatDesktopMessage, resolveDesktopLocale, resolveDesktopStartupLocale } from './locale.ts'
 import type { DesktopMessages } from './locale.ts'
@@ -74,6 +74,7 @@ import { DesktopUpdateOverlays } from './update-overlay.ts'
 import { DesktopQuitConfirmation } from './quit-confirmation.ts'
 import { DesktopTray } from './tray.ts'
 import { DesktopBackgroundNotice } from './background-notice.ts'
+import { PERSONAL_RELEASES, StandaloneUpdates } from './standalone-updates.ts'
 import { standaloneDesktop } from './standalone-desktop.ts'
 import { DEFAULT_SITES, HARNESS, WORKSPACE_IPC } from './workspace-model.ts'
 import { WorkspaceViews } from './workspace-views.ts'
@@ -899,6 +900,51 @@ async function main(): Promise<void> {
     }
     if (typeof message !== 'string') throw new Error('dsh desktop: startup failure must be text')
     reportFatal(new Error(message), 'web-boot')
+  })
+
+  const personalUpdates = standalone && process.platform === 'win32'
+    ? new StandaloneUpdates(app.getVersion(), app.getPath('userData'), state => {
+      if (mainWindow !== undefined && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+        mainWindow.webContents.send(PERSONAL_UPDATES_IPC.changed, state)
+      }
+    }) : undefined
+  if (personalUpdates !== undefined) {
+    void personalUpdates.check()
+    app.once('will-quit', () => { personalUpdates.stop() })
+  }
+  ipcMain.handle(PERSONAL_UPDATES_IPC.status, event => {
+    assertProductSender(event)
+    return personalUpdates?.state ?? null
+  })
+  let confirmingPersonalInstall = false
+  ipcMain.handle(PERSONAL_UPDATES_IPC.action, async (event, action: unknown) => {
+    const owner = assertProductSender(event)
+    if (personalUpdates === undefined || isQuitting()) return
+    switch (action) {
+      case 'check': await personalUpdates.check(); return
+      case 'download': await personalUpdates.download(); return
+      case 'releases': await shell.openExternal(PERSONAL_RELEASES); return
+      case 'install': {
+        if (personalUpdates.state.phase !== 'ready' || confirmingPersonalInstall) return
+        confirmingPersonalInstall = true
+        try {
+          const zh = app.getLocale().startsWith('zh')
+          const { response } = await dialog.showMessageBox(owner, {
+            type: 'warning', buttons: zh ? ['取消', '打开安装程序'] : ['Cancel', 'Open installer'],
+            defaultId: 0, cancelId: 0,
+            message: zh ? '打开已校验的 Windows 安装程序？' : 'Open the verified Windows installer?',
+            detail: zh ? '此安装包未签名。Windows 在安装前会执行常规安全检查。'
+              : 'This installer is unsigned. Windows applies its normal security checks before installation.',
+          })
+          if (response !== 1 || isQuitting()) return
+          const path = await personalUpdates.installerPath()
+          if (path === undefined || isQuitting()) return
+          if (await shell.openPath(path) !== '') throw new Error('Windows could not open the installer.')
+        } finally { confirmingPersonalInstall = false }
+        return
+      }
+      default: throw new Error('Unknown Personal AI Desktop update action.')
+    }
   })
 
   const workspaceIcons = standalone

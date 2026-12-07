@@ -45,6 +45,7 @@ import { GeneralSection, type GeneralSectionInjected } from './GeneralSection.ts
 import { SettingsSectionView } from './SettingsSectionView.tsx'
 import { GeneralGroup, DisplayGroup, InteractionGroup, NotificationsGroup, DataGroup, UpdatesGroup } from './GeneralGroup.tsx'
 import { StandaloneWorkspaceRow } from './StandaloneWorkspaceRow.tsx'
+import { StandaloneUpdateRow } from './StandaloneUpdateRow.tsx'
 import { CurrentVersionRow, type CurrentVersionRowInjected } from './CurrentVersionRow.tsx'
 import { DeveloperToolsRow, type DeveloperToolsRowInjected } from './DeveloperToolsRow.tsx'
 import { SettingsDocumentAction } from './SettingsDocumentAction.tsx'
@@ -105,6 +106,9 @@ export function apply(ctx: ClientContext): void {
   ctx.slots.inject('settings.general.group.display.item', () => ctx.slots.register({
     name: 'settings.general.group.display.item', id: 'personal-workspace', order: 16,
   }, StandaloneWorkspaceRow))
+  ctx.slots.inject('settings.general.group.updates.item', () => ctx.slots.register({
+    name: 'settings.general.group.updates.item', id: 'personal-updates', order: 99,
+  }, StandaloneUpdateRow))
   // Version information follows the core preferences; Desktop binds hidden 5-click channel unlock.
   const inactiveChannel = createSnapshotStore<DesktopChannelSnapshot>({ failed: false })
   let channel: DesktopChannelSource | undefined

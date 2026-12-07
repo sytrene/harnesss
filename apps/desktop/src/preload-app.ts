@@ -1,10 +1,10 @@
 import type { FileSaveResult } from '@deepseek-ai/dsh-client-ui-file-actions/types'
 /** Origin-scoped boot, native directory selection, host paths of picked files, and update presentation with native confirmation actions. */
 
-import type { DesktopChannelState, DesktopChannelChangeResult } from '@deepseek-ai/dsh-client-ui-settings-general/types'
+import type { DesktopChannelState, DesktopChannelChangeResult, StandaloneUpdateBridge, StandaloneUpdateState } from '@deepseek-ai/dsh-client-ui-settings-general/types'
 import type { DesktopShortcutInput, ShortcutConfigSnapshot, ShortcutSaveResult } from '@deepseek-ai/dsh-client-shortcuts/protocol'
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import { DESKTOP_IPC, SCHEME, type DshDesktopProductApi, type DesktopUpdatePresentation } from './ipc.ts'
+import { DESKTOP_IPC, PERSONAL_UPDATES_IPC, SCHEME, type DshDesktopProductApi, type DesktopUpdatePresentation } from './ipc.ts'
 import { PLATFORM_IPC } from './platform-ipc.ts'
 import { installWorkspaceChrome } from './preload-workspace.ts'
 import { markDocumentPlatform, syncWindowFullscreen } from './preload-platform.ts'
@@ -95,6 +95,18 @@ if (location.protocol === `${SCHEME}:` && location.hostname === 'app') {
   navigation.addEventListener('navigate', (event) => {
     if (new URL(event.destination.url).protocol === 'about:') event.preventDefault()
   })
+  if (process.isMainFrame) {
+    const personalUpdates: StandaloneUpdateBridge = {
+      status: () => ipcRenderer.invoke(PERSONAL_UPDATES_IPC.status) as Promise<StandaloneUpdateState | null>,
+      action: action => ipcRenderer.invoke(PERSONAL_UPDATES_IPC.action, action) as Promise<void>,
+      subscribe(listener) {
+        const handle = (_event: Electron.IpcRendererEvent, state: StandaloneUpdateState): void => { listener(state) }
+        ipcRenderer.on(PERSONAL_UPDATES_IPC.changed, handle)
+        return () => { ipcRenderer.off(PERSONAL_UPDATES_IPC.changed, handle) }
+      },
+    }
+    contextBridge.exposeInMainWorld('personalDesktopUpdates', personalUpdates)
+  }
   contextBridge.exposeInMainWorld('dshOnboarding', {
     hasApiKey: () => ipcRenderer.invoke(DESKTOP_IPC.onboardingApiKey) as Promise<boolean>,
     setActive: (active: boolean) => { ipcRenderer.send(DESKTOP_IPC.onboardingActive, active) },
