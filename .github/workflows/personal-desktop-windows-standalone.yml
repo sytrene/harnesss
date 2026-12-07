@@ -112,6 +112,28 @@ jobs:
           }
           $hash = (Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $($exe.Name)" | Set-Content -Encoding ascii (Join-Path $directory 'SHA256SUMS.txt')
+      - name: Smoke-test installation from the generated EXE
+        if: github.ref_name == 'personal-ai-desktop/workspace'
+        env:
+          INSTALLER: ${{ steps.checksum.outputs.installer }}
+        run: |
+          $directory = 'apps/desktop/.desktop-build/targets/win-x64/standalone-artifacts'
+          $installer = (Resolve-Path -LiteralPath (Join-Path $directory $env:INSTALLER)).Path
+          $logs = Join-Path $env:RUNNER_TEMP 'standalone-logs'
+          $install = Join-Path $env:RUNNER_TEMP 'Personal Desktop Installation Smoke'
+          $process = Start-Process -FilePath $installer -ArgumentList "/S /D=$install" -PassThru
+          if (-not $process.WaitForExit(180000)) { $process.Kill(); throw 'Standalone installation timed out.' }
+          if ($process.ExitCode -ne 0) { throw "Standalone installer failed: $($process.ExitCode)" }
+          $application = Join-Path $install 'Personal AI Desktop.exe'
+          if (-not (Test-Path -LiteralPath $application -PathType Leaf)) { throw 'The installer did not create the personal executable.' }
+          $resources = Join-Path $install 'resources'
+          if (Test-Path -LiteralPath (Join-Path $resources 'app-update.yml')) { throw 'Unexpected official update feed.' }
+          foreach ($site in @('venice', 'shannon', 'redquill')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $resources "workspace-icons/$site.png"))) { throw "Missing $site favicon." }
+          }
+          $env:ELECTRON_RUN_AS_NODE = '1'
+          $installed = Start-Process -FilePath $application -ArgumentList '--version' -PassThru -Wait -NoNewWindow -RedirectStandardOutput (Join-Path $logs 'installed-runtime-version.txt') -RedirectStandardError (Join-Path $logs 'installed-runtime-stderr.txt')
+          if ($installed.ExitCode -ne 0 -or (Get-Item (Join-Path $logs 'installed-runtime-version.txt')).Length -eq 0) { throw 'Installed Electron runtime could not start.' }
       - name: Upload standalone Windows installer
         uses: actions/upload-artifact@v7.0.1
         with:
