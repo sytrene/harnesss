@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-07-web-apps-authorization-session.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-07-web-apps-authorization-session.md
+/agent-note-web-apps-authorization-stays-in-the-site-session:
+  en: b583e8ece1aee961
+  zh: 8171062643e7f278
+/agent-note-web-apps-authorization-stays-in-the-site-session/problem:
+  en: 5e9ace7da24b4da5
+  zh: b2af40972f1acf5e
+/agent-note-web-apps-authorization-stays-in-the-site-session/decision:
+  en: b588d79a14755848
+  zh: 1851e6613d3187ab
+/agent-note-web-apps-authorization-stays-in-the-site-session/alternatives-considered:
+  en: 0a34a3bb028e4c64
+  zh: 5f979145dfa0acfe
+/agent-note-web-apps-authorization-stays-in-the-site-session/consequences:
+  en: b7d981ec31c92404
+  zh: 4a18e48abd0abf80
+/agent-note-web-apps-authorization-stays-in-the-site-session/verification:
+  en: ca82bbf21de6f491
+  zh: d9c01b61518d9d43

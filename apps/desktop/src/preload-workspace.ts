@@ -62,8 +62,6 @@ const copy = {
     removeConfirm: 'Remove this Web App and clear its local sign-in data?',
     home: 'Website home', back: 'Back', forward: 'Forward', reload: 'Reload',
     loading: 'Loading…', failed: 'Page failed to load', saved: 'Download saved', interrupted: 'Download did not finish',
-    auth: 'Opened sign-in in the system browser. Its sign-in is separate.',
-    authFailed: 'Could not open the system browser.',
     external: 'Open website in system browser', unavailable: 'Could not open Web Apps.',
   },
   zh: {
@@ -73,8 +71,6 @@ const copy = {
     removeConfirm: '移除此网页应用，并清除它的本地登录数据？',
     home: '网站首页', back: '返回', forward: '前进', reload: '刷新',
     loading: '加载中…', failed: '页面加载失败', saved: '下载已保存', interrupted: '下载未完成',
-    auth: '已在系统浏览器打开登录。浏览器登录状态独立。',
-    authFailed: '无法打开系统浏览器。',
     external: '在系统浏览器打开网站', unavailable: '无法打开网页应用。',
   },
 } as const
@@ -230,7 +226,9 @@ function mount(root: HTMLElement, initial: WorkspaceSnapshot): void {
       }
       returnToHarness.title = names.harness
       returnToHarness.setAttribute('aria-label', names.harness)
-      for (const [control, caption] of [[back, names.back], [forward, names.forward], [reload, names.reload], [home, names.home], [external, names.external]] as const) {
+      const controls = [[back, names.back], [forward, names.forward], [reload, names.reload],
+        [home, names.home], [external, names.external]] as const
+      for (const [control, caption] of controls) {
         control.title = caption
         control.setAttribute('aria-label', caption)
       }
@@ -250,9 +248,7 @@ function mount(root: HTMLElement, initial: WorkspaceSnapshot): void {
     const notice = current.page?.notice
     status.textContent = current.page?.pending ? names.loading
       : notice === 'load-failed' ? names.failed : notice === 'download-completed' ? names.saved
-        : notice === 'download-failed' ? names.interrupted
-          : notice === 'external-auth' ? names.auth
-            : notice === 'external-auth-failed' ? names.authFailed : ''
+        : notice === 'download-failed' ? names.interrupted : ''
     if (activeChanged || previousRail !== current.rail) layout()
   }
 
@@ -301,7 +297,7 @@ export function installWorkspaceChrome(): void {
   const ready = (): void => {
     const root = document.getElementById('root')
     if (root === null) return
-    void invoke({ kind: 'state' }).then(snapshot => {
+    void invoke({ kind: 'state' }).then((snapshot) => {
       if (snapshot !== null && root.isConnected) mount(root, snapshot)
     }).catch((error: unknown) => { console.error('Personal AI Desktop: workspace preferences unavailable', error) })
   }

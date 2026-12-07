@@ -68,7 +68,7 @@ it.each([
   'http://example.com', 'https://user:secret@example.com', 'file:///C:/Windows/System32',
   'dsh-app://app/', 'javascript:alert(1)', 'https://localhost', 'https://example.localhost',
   'https://127.0.0.1', 'https://0x7f000001', 'https://[::1]', 'https://10.10.0.8',
-])('rejects unsafe or local destinations (%s)', url => {
+])('rejects unsafe or local destinations (%s)', (url) => {
   expect(workspaceNetworkUrl(url)).toBeUndefined()
 })
 
@@ -135,12 +135,18 @@ it('keeps views alive, isolates sessions and reuses the Harness settings command
   await views.request({ kind: 'external' })
   expect(fake.openExternal).toHaveBeenCalledExactlyOnceWith('https://venice.ai/chat')
   const google = 'https://accounts.google.com/o/oauth2/v2/auth?client_id=example&state=test'
-  expect(popup({ url: google })).toEqual({ action: 'deny' })
-  expect(fake.openExternal).toHaveBeenLastCalledWith(google)
-  expect((await views.request({ kind: 'state' })).page?.notice).toBe('external-auth')
+  const authorization = popup({ url: google })
+  expect(authorization.action).toBe('allow')
+  if (authorization.action !== 'allow') throw new Error('Google authorization must open in the site session.')
+  // Clerk verifies the OAuth callback against the client cookie, so the popup must share the site session.
+  expect(authorization.overrideBrowserWindowOptions?.webPreferences?.session).toBe(options.webPreferences.session)
+  expect(fake.openExternal).toHaveBeenCalledTimes(1)
+  const googleNavigation = { isMainFrame: true, url: google, preventDefault: vi.fn() }
+  venice.webContents.emit('will-frame-navigate', googleNavigation)
+  expect(googleNavigation.preventDefault).not.toHaveBeenCalled()
   const lookalike = 'https://accounts.google.com.example.org/o/oauth2/v2/auth'
   expect(popup({ url: lookalike }).action).toBe('allow')
-  expect(fake.openExternal).toHaveBeenCalledTimes(2)
+  expect(fake.openExternal).toHaveBeenCalledTimes(1)
   const download = Object.assign(new EventEmitter(), { setSaveDialogOptions: vi.fn() })
   const request = { preventDefault: vi.fn() }
   const veniceSession = fake.partitions.get('persist:personal-app-venice')!
