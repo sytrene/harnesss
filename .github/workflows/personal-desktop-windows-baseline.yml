@@ -40,7 +40,7 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $changes) { throw 'Cannot verify a clean baseline checkout.' }
           reg add 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock' /t REG_DWORD /f /v AllowDevelopmentWithoutDevLicense /d 1
           exit $LASTEXITCODE
-      - uses: pnpm/action-setup@v5.0.0
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7.0.0
         with:
           node-version: '24.22.3'
