@@ -21,6 +21,7 @@ import {
   desktopCorePackageOverrides,
   verifyDesktopCorePackageSet,
 } from './core-package-set.ts'
+import { migrateStandaloneProfile } from './standalone-profile.ts'
 import type { DesktopPaths } from './paths.ts'
 import type { DesktopRelease } from './release.ts'
 import { readDesktopRuntime } from './runtime-tree.ts'
@@ -84,11 +85,14 @@ export class DesktopProjectManager {
    * Load application metadata and prepare the external plugin profile without installing packages.
    */
   async applyRelease(): Promise<void> {
-    await this.withLock(() => {
+    await this.withLock(async () => {
       // Validation only: an unreadable or mismatched runtime descriptor stops preparation before the Host starts.
       readDesktopRuntime(this.runtime.dsh)
       migrateProfileSettings(this.paths.profile)
       createPluginProfile(this.paths.profile, this.initialPatch)
+      if (this.initialPatch !== undefined) {
+        await migrateStandaloneProfile(join(this.paths.profile, 'cordis.patch.yml'), this.initialPatch)
+      }
       removeLinkProjections(this.paths.profile)
     })
   }

@@ -242,10 +242,12 @@ export function apply(ctx) {
         return reply.result.value
       }
       assert.equal((await rpc('account/getState') as { status: string }).status, 'signed-out')
-      const providers = await rpc('llm/listConfigurableProviders') as { provider: string, displayName: string, error?: string }[]
+      const providers = await rpc('llm/listConfigurableProviders') as { provider: string, displayName: string, declared?: boolean, error?: string }[]
       const venice = providers.find(provider => provider.provider === 'venice')
       assert.equal(venice?.displayName, 'Venice AI')
       assert.equal(venice?.error, undefined)
+      assert.equal(venice?.declared, false)
+      assert.ok(!providers.some(provider => provider.provider === 'deepseek-official'))
       await rpc('credentials/set', { ref: 'VENICE_API_KEY', value: 'local-ci-smoke-key' })
       const credentials = await rpc('credentials/describe', { refs: ['VENICE_API_KEY'] }) as Record<string, { configured: boolean }>
       assert.equal(credentials.VENICE_API_KEY?.configured, true)

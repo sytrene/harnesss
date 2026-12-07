@@ -326,6 +326,14 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
     }
   }, [catalogProvider, operations, probe, t])
 
+  const automaticProbe = useRef(false)
+  useEffect(() => {
+    if (automaticProbe.current || probe.provider !== 'venice'
+      || probe.baseURL?.replace(/\/+$/u, '') !== 'https://api.venice.ai/api/v1') return
+    automaticProbe.current = true
+    void fetchModels()
+  }, [fetchModels, probe.baseURL, probe.provider])
+
   const onFetch = useCallback((): void => { void fetchModels() }, [fetchModels])
 
   const closePicker = useCallback((): void => {
