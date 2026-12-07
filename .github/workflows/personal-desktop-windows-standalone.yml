@@ -4,6 +4,11 @@ on:
   push:
     branches: [personal-ai-desktop/windows-standalone, personal-ai-desktop/workspace]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish a release after Windows tests, smoke and manual acceptance'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -13,8 +18,38 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  test:
+    if: github.ref_name == 'personal-ai-desktop/workspace'
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    env:
+      DSH_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v5.0.0
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: '24.22.3'
+      - run: pnpm install --frozen-lockfile
+      - name: Run the keyless repository test suite
+        shell: bash
+        run: |
+          set -o pipefail
+          pnpm run test 2>&1 | tee "$RUNNER_TEMP/personal-desktop-tests.log"
+      - uses: actions/upload-artifact@v7.0.1
+        if: always()
+        with:
+          name: linux-test-log-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/personal-desktop-tests.log
+          if-no-files-found: warn
+
   package:
     runs-on: windows-2025
+    outputs:
+      installer: ${{ steps.checksum.outputs.installer }}
+      release: ${{ steps.checksum.outputs.release }}
     timeout-minutes: 120
     defaults:
       run:
@@ -57,15 +92,21 @@ jobs:
           exit $LASTEXITCODE
       - name: Run packaging, signed-out startup and Provider regressions
         run: |
-          pnpm exec vitest run apps/desktop/tests/package-target.spec.ts apps/desktop/tests/desktop-package-environment.spec.ts apps/desktop/tests/installer-packaging.spec.ts apps/desktop/tests/main-startup.spec.ts apps/desktop/tests/welcome-host.spec.ts apps/desktop/tests/smoke-runtime.spec.ts apps/desktop/tests/workspace.spec.ts packages/llm/llm-pi-ai/tests/egress.spec.ts 2>&1 |
+          pnpm exec vitest run apps/desktop/tests/package-target.spec.ts apps/desktop/tests/desktop-package-environment.spec.ts apps/desktop/tests/installer-packaging.spec.ts apps/desktop/tests/main-startup.spec.ts apps/desktop/tests/welcome-host.spec.ts apps/desktop/tests/smoke-runtime.spec.ts apps/desktop/tests/workspace.spec.ts apps/desktop/tests/standalone-updates.spec.ts apps/desktop/tests/standalone-profile.spec.ts packages/llm/llm-pi-ai/tests/egress.spec.ts packages/llm/llm-pi-ai/tests/discovery.spec.ts packages/llm/llm-pi-ai/tests/catalog.spec.ts 2>&1 |
             Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'standalone-logs/tests.log')
           exit $LASTEXITCODE
       - name: Check unsigned installer and write SHA-256
+        id: checksum
         run: |
           $directory = 'apps/desktop/.desktop-build/targets/win-x64/standalone-artifacts'
           $installer = @(Get-ChildItem -LiteralPath $directory -Filter 'personal-ai-desktop-*-standalone-unsigned.exe' -File)
           if ($installer.Count -ne 1) { throw "Expected exactly one standalone installer, found $($installer.Count)" }
           $exe = $installer[0]
+          if ($exe.Name -notmatch '^personal-ai-desktop-([0-9][a-zA-Z0-9.+-]*)-win-x64-standalone-unsigned\.exe$') {
+            throw "Unexpected installer filename: $($exe.Name)"
+          }
+          "release=personal-v$($Matches[1])" >> $env:GITHUB_OUTPUT
+          "installer=$($exe.Name)" >> $env:GITHUB_OUTPUT
           if ((Get-AuthenticodeSignature -LiteralPath $exe.FullName).Status -ne 'NotSigned') {
             throw 'The standalone installer must be unsigned.'
           }
@@ -89,3 +130,27 @@ jobs:
             ${{ runner.temp }}/standalone-logs/
             apps/desktop/.desktop-build/packaging-runs/
           if-no-files-found: warn
+
+  release:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref_name == 'personal-ai-desktop/workspace' && github.repository == 'sytrene/harnesss'
+    needs: [test, package]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    environment: personal-desktop-release
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: personal-ai-desktop-windows-x64-unsigned-${{ github.run_id }}-${{ github.run_attempt }}
+          path: dist
+      - name: Verify checksums and publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.package.outputs.release }}
+          INSTALLER: ${{ needs.package.outputs.installer }}
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum --strict -c SHA256SUMS.txt)
+          gh release create "$RELEASE_TAG" "dist/$INSTALLER" dist/SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Personal AI Desktop ${RELEASE_TAG#personal-v}" \
+            --generate-notes --latest
