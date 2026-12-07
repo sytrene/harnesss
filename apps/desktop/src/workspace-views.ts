@@ -38,6 +38,14 @@ function isSafePage(value: string): boolean {
   return value === blank || workspaceNetworkUrl(value) !== undefined
 }
 
+/** Google authorization is opened outside embedded user agents. The website owns its web callback. */
+function googleAuthorization(value: string): URL | undefined {
+  const url = workspaceNetworkUrl(value)
+  if (url?.origin !== 'https://accounts.google.com') return
+  if (!/^\/(?:o\/oauth2\/(?:v2\/)?auth|signin\/oauth|v3\/signin\/identifier)$/u.test(url.pathname)) return
+  return url
+}
+
 export class WorkspaceViews {
   private readonly views = new Map<string, SiteView>()
   private bounds: WorkspaceRectangle | undefined
@@ -45,13 +53,14 @@ export class WorkspaceViews {
   private disposed = false
   private paused = false
 
-  static async open(owner: BrowserWindow, path: string, showSettings: () => void): Promise<WorkspaceViews> {
+  static async open(owner: BrowserWindow, path: string, showSettings: () => void,
+    icons?: Readonly<Record<string, string>>): Promise<WorkspaceViews> {
     const storage = await WorkspaceStorage.open(path)
-    return new WorkspaceViews(owner, storage, showSettings)
+    return new WorkspaceViews(owner, storage, showSettings, icons)
   }
 
   private constructor(private readonly owner: BrowserWindow, private readonly storage: WorkspaceStorage,
-    private readonly showSettings: () => void) {
+    private readonly showSettings: () => void, private readonly icons?: Readonly<Record<string, string>>) {
     if (owner.isDestroyed()) {
       this.disposed = true
       return
@@ -109,7 +118,9 @@ export class WorkspaceViews {
         this.position()
         break
       case 'add':
-        await this.storage.add('name' in command ? command.name : undefined, 'url' in command ? command.url : undefined)
+      case 'register':
+        await this.storage.add('name' in command ? command.name : undefined, 'url' in command ? command.url : undefined,
+          command.kind === 'add')
         this.position()
         break
       case 'remove': {
@@ -156,11 +167,12 @@ export class WorkspaceViews {
 
   private snapshot(): WorkspaceSnapshot {
     const { active, sites, rail } = this.storage
+    const common = { active, sites, rail, ...this.icons === undefined ? {} : { icons: this.icons } }
     const page = this.views.get(active)
     const contents = page?.view.webContents
-    if (page === undefined || contents === undefined || contents.isDestroyed()) return { active, sites, rail }
+    if (page === undefined || contents === undefined || contents.isDestroyed()) return common
     return {
-      active, sites, rail,
+      ...common,
       page: {
         url: workspaceNetworkUrl(contents.getURL())?.origin ?? new URL(page.site.url).origin,
         pending: contents.isLoadingMainFrame(),
@@ -243,11 +255,26 @@ export class WorkspaceViews {
   }
 
   private protect(page: SiteView, contents: WebContents): void {
-    // Keep standard popup semantics (opener, POST and same-partition cookies) for browser OAuth.
-    contents.setWindowOpenHandler(({ url }) => {
+    const redirectToSystemBrowser = (url: string, canOpen: boolean): boolean => {
+      const authorization = googleAuthorization(url)
+      if (authorization === undefined) return false
+      if (canOpen && this.storage.active === page.site.id && !this.paused && !this.owner.isDestroyed()) {
+        void shell.openExternal(authorization.href).then(() => {
+          page.notice = 'external-auth'
+          this.publish()
+        }).catch(() => {
+          page.notice = 'external-auth-failed'
+          this.publish()
+        })
+      }
+      return true
+    }
+    // Preserve opener, POST and partition cookies for permitted site-owned popups.
+    contents.setWindowOpenHandler(({ url, postBody }) => {
       if (!isSafePage(url) || this.storage.active !== page.site.id || page.popups.size >= 8 || this.paused || this.owner.isDestroyed()) {
         return { action: 'deny' }
       }
+      if (redirectToSystemBrowser(url, postBody === undefined)) return { action: 'deny' }
       return {
         action: 'allow',
         overrideBrowserWindowOptions: {
@@ -263,10 +290,10 @@ export class WorkspaceViews {
       popup.once('closed', () => { page.popups.delete(popup) })
     })
     contents.on('will-frame-navigate', event => {
-      if (event.isMainFrame && !isSafePage(event.url)) event.preventDefault()
+      if (event.isMainFrame && (!isSafePage(event.url) || redirectToSystemBrowser(event.url, true))) event.preventDefault()
     })
     contents.on('will-redirect', (event, url, _inPlace, mainFrame) => {
-      if (mainFrame && !isSafePage(url)) event.preventDefault()
+      if (mainFrame && (!isSafePage(url) || redirectToSystemBrowser(url, true))) event.preventDefault()
     })
     contents.on('will-attach-webview', event => { event.preventDefault() })
   }

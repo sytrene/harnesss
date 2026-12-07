@@ -134,6 +134,13 @@ it('keeps views alive, isolates sessions and reuses the Harness settings command
   expect(popup({ url: 'dsh-app://app/' })).toEqual({ action: 'deny' })
   await views.request({ kind: 'external' })
   expect(fake.openExternal).toHaveBeenCalledExactlyOnceWith('https://venice.ai/chat')
+  const google = 'https://accounts.google.com/o/oauth2/v2/auth?client_id=example&state=test'
+  expect(popup({ url: google })).toEqual({ action: 'deny' })
+  expect(fake.openExternal).toHaveBeenLastCalledWith(google)
+  expect((await views.request({ kind: 'state' })).page?.notice).toBe('external-auth')
+  const lookalike = 'https://accounts.google.com.example.org/o/oauth2/v2/auth'
+  expect(popup({ url: lookalike }).action).toBe('allow')
+  expect(fake.openExternal).toHaveBeenCalledTimes(2)
   const download = Object.assign(new EventEmitter(), { setSaveDialogOptions: vi.fn() })
   const request = { preventDefault: vi.fn() }
   const veniceSession = fake.partitions.get('persist:personal-app-venice')!

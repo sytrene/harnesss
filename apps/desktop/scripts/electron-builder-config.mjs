@@ -179,6 +179,10 @@ export function createElectronBuilderConfig(
       ...(standalone ? [{
         from: fileURLToPath(new URL('../resources/standalone-profile.yml', import.meta.url)),
         to: 'standalone-profile.yml',
+      }, {
+        from: fileURLToPath(new URL('../resources/workspace-icons/', import.meta.url)),
+        to: 'workspace-icons',
+        filter: ['*.png'],
       }] : []),
       { from: fileURLToPath(new URL('../resources/icon-windows.png', import.meta.url)), to: 'icon.png' },
       // Windows tray bitmaps; macOS keeps the Dock and ships no menu bar icon.

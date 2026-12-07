@@ -86,10 +86,10 @@ export class WorkspaceStorage {
     if (id !== this.active) await this.save({ ...this.data, active: id })
   }
 
-  async add(name: unknown, url: unknown): Promise<void> {
+  async add(name: unknown, url: unknown, select = true): Promise<void> {
     if (this.data.custom.length >= MAX_CUSTOM_SITES) throw new Error('The Web Apps list is full.')
     const site = customSite(name, url, `custom-${randomUUID()}`)
-    await this.save({ ...this.data, custom: [...this.data.custom, site], active: site.id })
+    await this.save({ ...this.data, custom: [...this.data.custom, site], active: select ? site.id : this.active })
   }
 
   async remove(id: string): Promise<void> {

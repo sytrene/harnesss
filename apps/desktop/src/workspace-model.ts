@@ -23,12 +23,13 @@ export interface WorkspaceSnapshot {
   readonly rail: WorkspaceRail
   readonly active: string
   readonly sites: readonly WorkspaceSite[]
+  readonly icons?: Readonly<Record<string, string>>
   readonly page?: {
     readonly url: string
     readonly pending: boolean
     readonly back: boolean
     readonly forward: boolean
-    readonly notice?: 'load-failed' | 'download-completed' | 'download-failed'
+    readonly notice?: 'load-failed' | 'download-completed' | 'download-failed' | 'external-auth' | 'external-auth-failed'
   }
 }
 
@@ -42,6 +43,6 @@ export interface WorkspaceRectangle {
 export type WorkspaceRequest =
   | { readonly kind: 'state' | 'settings' | 'home' | 'back' | 'forward' | 'reload' | 'external' }
   | { readonly kind: 'select' | 'remove', readonly id: string }
-  | { readonly kind: 'add', readonly name: string, readonly url: string }
+  | { readonly kind: 'add' | 'register', readonly name: string, readonly url: string }
   | { readonly kind: 'rail', readonly mode: WorkspaceRail }
   | { readonly kind: 'layout', readonly bounds: WorkspaceRectangle }

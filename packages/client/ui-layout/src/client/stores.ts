@@ -9,6 +9,25 @@ import {
   SIDEBAR_AUTO_COLLAPSE, SIDEBAR_DEFAULT, SIDEBAR_DRAWER_BREAKPOINT, SIDEBAR_MAX, SIDEBAR_MIN,
 } from './columns.ts'
 
+const PERSONAL_SIDEBAR_WIDTH = 'personal-desktop:harness-sidebar-width'
+
+function initialSidebarWidth(): number {
+  try {
+    const saved = window.localStorage.getItem(PERSONAL_SIDEBAR_WIDTH)
+    if (saved === null) return SIDEBAR_DEFAULT
+    const width = Number(saved)
+    if (width === 0 || (Number.isFinite(width) && width >= SIDEBAR_MIN && width <= SIDEBAR_MAX)) return width
+  } catch { /* An unavailable storage area keeps the default width. */ }
+  return SIDEBAR_DEFAULT
+}
+
+function rememberSidebarWidth(width: number): void {
+  if (document.documentElement.dataset.personalDesktop !== 'true') return
+  try {
+    window.localStorage.setItem(PERSONAL_SIDEBAR_WIDTH, String(width))
+  } catch { /* The current window still applies the layout preference. */ }
+}
+
 /**
  * Transient layout preferences. Responsive concessions never rewrite widths;
  * the right panel's expanded state belongs to its occupant.
@@ -80,7 +99,7 @@ export function createLayoutStore(): EngineStoreHandle<LayoutState, LayoutAction
     init: (): LayoutState => ({
       panelInfo: { activePanelId: null },
       layoutInfo: {
-        sidebar: SIDEBAR_DEFAULT,
+        sidebar: initialSidebarWidth(),
         viewportWidth: window.innerWidth,
         narrowExpanded: false,
         rightbar: null,
@@ -103,13 +122,17 @@ export function createLayoutStore(): EngineStoreHandle<LayoutState, LayoutAction
       setSidebar: (d, px: number) => {
         d.layoutInfo.rightbarInstant = false
         d.layoutInfo.sidebar = clampWidth(px, SIDEBAR_MIN, SIDEBAR_MAX)
+        rememberSidebarWidth(d.layoutInfo.sidebar)
       },
       // Narrow toggles flip only the override: the width preference survives
       // untouched, so re-widening restores the pre-squeeze layout.
       toggleSidebar: (d) => {
         d.layoutInfo.rightbarInstant = false
         if (d.layoutInfo.viewportWidth < SIDEBAR_AUTO_COLLAPSE) d.layoutInfo.narrowExpanded = !d.layoutInfo.narrowExpanded
-        else d.layoutInfo.sidebar = d.layoutInfo.sidebar === 0 ? SIDEBAR_DEFAULT : 0
+        else {
+          d.layoutInfo.sidebar = d.layoutInfo.sidebar === 0 ? SIDEBAR_DEFAULT : 0
+          rememberSidebarWidth(d.layoutInfo.sidebar)
+        }
       },
       // Crossing the breakpoint in either direction drops the override: the
       // narrow default is auto-collapsed, the wide state is the preference.

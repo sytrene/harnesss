@@ -75,7 +75,7 @@ import { DesktopQuitConfirmation } from './quit-confirmation.ts'
 import { DesktopTray } from './tray.ts'
 import { DesktopBackgroundNotice } from './background-notice.ts'
 import { standaloneDesktop } from './standalone-desktop.ts'
-import { HARNESS, WORKSPACE_IPC } from './workspace-model.ts'
+import { DEFAULT_SITES, HARNESS, WORKSPACE_IPC } from './workspace-model.ts'
 import { WorkspaceViews } from './workspace-views.ts'
 
 const standalone = app.isPackaged && (app.name === standaloneDesktop.productName || app.name === standaloneDesktop.packageName)
@@ -901,17 +901,26 @@ async function main(): Promise<void> {
     reportFatal(new Error(message), 'web-boot')
   })
 
+  const workspaceIcons = standalone
+    ? Promise.all(DEFAULT_SITES.map(async ({ id }) => {
+      try {
+        const icon = await readFile(join(process.resourcesPath, 'workspace-icons', `${id}.png`))
+        return [id, `data:image/png;base64,${icon.toString('base64')}`] as const
+      } catch { return [id, ''] as const }
+    })).then(entries => Object.fromEntries(entries))
+    : undefined
+
   ipcMain.handle(WORKSPACE_IPC.request, async (event, command: unknown) => {
     const owner = assertProductSender(event)
     if (!standalone || isQuitting()) return null
     let connection = workspace
     if (connection?.owner !== owner) {
-      const ready = WorkspaceViews.open(owner, join(app.getPath('userData'), 'web-apps.json'), () => {
+      const ready = Promise.resolve(workspaceIcons).then(icons => WorkspaceViews.open(owner, join(app.getPath('userData'), 'web-apps.json'), () => {
         const menu = Menu.buildFromTemplate([shortcuts.settingsMenuItem(
           currentDesktopLocale().messages.settingsMenu, enteredWorkspace && !isMandatory(), () => { focusPrimaryWindow() },
         )])
         menu.items[0]?.click()
-      })
+      }, icons))
       const opening = { owner, ready }
       workspace = opening
       connection = opening
