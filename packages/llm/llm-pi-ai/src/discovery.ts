@@ -94,6 +94,41 @@ interface ListingEntry {
   maxTokens?: unknown
   limit?: ListingLimit | null
   top_provider?: ListingTopProvider | null
+  type?: unknown
+  offline?: unknown
+  model_spec?: VeniceModelSpec | null
+}
+
+interface VeniceModelSpec {
+  availableContextTokens?: unknown
+  maxCompletionTokens?: unknown
+  capabilities?: {
+    supportsVision?: unknown
+    supportsFunctionCalling?: unknown
+    supportsReasoningEffort?: unknown
+    reasoningEffortOptions?: unknown
+    defaultReasoningEffort?: unknown
+  } | null
+}
+
+const VENICE_MODELS_URL = 'https://api.venice.ai/api/v1/models'
+
+/** Read only published Venice fields and keep unsupported or missing capabilities unset. */
+function veniceCapabilities(spec: VeniceModelSpec | null | undefined): Partial<LlmDiscoveredModel> {
+  const caps = spec?.capabilities
+  const efforts = caps?.supportsReasoningEffort === true && Array.isArray(caps.reasoningEffortOptions)
+    ? caps.reasoningEffortOptions.filter((value): value is string =>
+        typeof value === 'string' && ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].includes(value))
+    : []
+  const defaultEffort = caps?.defaultReasoningEffort
+  return {
+    ...typeof caps?.supportsVision !== 'boolean' ? {} : { inputModalities: caps.supportsVision ? ['text', 'image'] : ['text'] },
+    ...typeof caps?.supportsFunctionCalling !== 'boolean' ? {} : { supportsFunctionCalling: caps.supportsFunctionCalling },
+    ...efforts.some(value => value !== 'none')
+      ? { reasoningEfforts: Object.fromEntries(efforts.map(value => [value === 'none' ? 'off' : value, value])) }
+      : {},
+    ...typeof defaultEffort === 'string' && efforts.includes(defaultEffort) ? { defaultReasoningEffort: defaultEffort } : {},
+  }
 }
 
 /** A positive integer field of a listing entry, or `undefined` when absent or unusable. */
@@ -189,7 +224,7 @@ async function readBounded(response: Response, url: string): Promise<string> {
  * a working endpoint's catalog. Missing names fall back to the adopted id so
  * the Web form receives a complete human-readable row.
  */
-function readListing(body: unknown): LlmDiscoveredModel[] {
+function readListing(body: unknown, venice: boolean): LlmDiscoveredModel[] {
   const listing = body as { data?: unknown; models?: unknown } | null
   const data = listing?.data
   let listed: { readonly key?: string; readonly raw: unknown }[]
@@ -213,9 +248,11 @@ function readListing(body: unknown): LlmDiscoveredModel[] {
   for (const { key, raw } of listed) {
     const entry = raw as ListingEntry | null
     const id = label(key, entry?.id)
-    if (id === undefined) continue
+    if (id === undefined || (venice && (entry?.type !== 'text' || entry.offline === true))) continue
     const name = label(entry?.name, entry?.display_name, entry?.displayName) ?? id
+    const spec = venice ? entry?.model_spec : undefined
     const contextWindow = capacity(
+      spec?.availableContextTokens,
       entry?.contextWindow,
       entry?.context_window,
       entry?.context_length,
@@ -223,6 +260,7 @@ function readListing(body: unknown): LlmDiscoveredModel[] {
       entry?.limit?.context,
     )
     const maxTokens = capacity(
+      spec?.maxCompletionTokens,
       entry?.maxOutputTokens,
       entry?.max_output_tokens,
       entry?.maxTokens,
@@ -235,6 +273,7 @@ function readListing(body: unknown): LlmDiscoveredModel[] {
       name,
       ...contextWindow === undefined ? {} : { contextWindow },
       ...maxTokens === undefined ? {} : { maxTokens },
+      ...venice ? veniceCapabilities(spec) : {},
     })
   }
   return models
@@ -358,7 +397,9 @@ export async function discoverModels(
       'DISCOVERY_UNSUPPORTED',
     )
   }
-  const url = listingUrl(request.baseURL, api)
+  const endpoint = listingUrl(request.baseURL, api)
+  const venice = api === 'openai-completions' && endpoint === VENICE_MODELS_URL
+  const url = venice ? `${endpoint}?type=text` : endpoint
   // A key typed into the form wins: it may replace the stored key that is
   // failing. The stored profile is asked past the catalog and protocol checks,
   // and its credential resolver remains lazy so a typed key cannot fail over a
@@ -382,6 +423,7 @@ export async function discoverModels(
     for (const [name, value] of Object.entries(attributionHeaders())) headers.set(name, value)
     response = await fetch(url, {
       method: 'GET',
+      ...venice ? { redirect: 'error' } : {},
       headers,
       ...request.signal === undefined ? {} : { signal: request.signal },
     })
@@ -415,5 +457,5 @@ export async function discoverModels(
   } catch (error: unknown) {
     throw new LlmError(`${url} did not answer with JSON`, 'DISCOVERY_FAILED', { cause: error })
   }
-  return api === 'google-generative-ai' ? readGeminiListing(body) : readListing(body)
+  return api === 'google-generative-ai' ? readGeminiListing(body) : readListing(body, venice)
 }

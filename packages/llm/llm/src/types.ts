@@ -349,6 +349,12 @@ export interface LlmDiscoveredModel {
   maxTokens?: number
   /** Accepted input types when disclosed by the catalog or endpoint; absent means unknown. */
   inputModalities?: readonly ModelModality[]
+  /** Provider-advertised effort ids keyed by the adapter's corresponding level. */
+  reasoningEfforts?: Readonly<Record<string, string>>
+  /** The provider explicitly marks the model as supporting function calls. */
+  supportsFunctionCalling?: boolean
+  /** The provider's default wire value when no effort is sent. */
+  defaultReasoningEffort?: string
 }
 
 /**

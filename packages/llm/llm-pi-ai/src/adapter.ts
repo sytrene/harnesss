@@ -62,7 +62,8 @@ import { idleWatchdog, timeoutOf } from '@deepseek-ai/dsh-timeout'
 import type { ResolvedPiAiProviderProfile } from './config.ts'
 import { requestImageTarget, toPiContext } from './context.ts'
 import { resolveImageRequestBudget } from './image-policy.ts'
-import { conversationUpdates, createModels, getSupportedThinkingLevels } from './models.ts'
+import { conversationUpdates, createModels } from './models.ts'
+import { getSupportedThinkingLevels } from './catalog.ts'
 import { toStreamChunks } from './stream.ts'
 import { bindThinkingToPrefix } from './prefix-binding.ts'
 import type { PrefixDigests } from './prefix-binding.ts'
@@ -392,9 +393,10 @@ export class PiAiAdapter extends LlmAdapter {
     const resolvedModel = this.modelOf(snapshot, provider, model)
     // A configured level this model cannot take describes as no default, so
     // the request path still refuses it instead of running at `off`.
-    const defaultLevel = profile.reasoning === undefined
+    const configuredLevel = profile.reasoning ?? profile.modelPolicies.get(model)?.defaultReasoningEffort
+    const defaultLevel = configuredLevel === undefined
       ? impliedReasoningLevel(resolvedModel)
-      : describableReasoningLevel(resolvedModel, profile.reasoning)
+      : describableReasoningLevel(resolvedModel, configuredLevel)
     // Only a cap the deployment configured is a request default; the
     // catalog's `maxTokens` sizes the model and stops there.
     const configuredMaxTokens = profile.configuredMaxTokens.get(model)
@@ -439,6 +441,14 @@ export class PiAiAdapter extends LlmAdapter {
     const updates = conversationUpdates(model)
     // pi-ai collapses Anthropic tool updates without an initially active declaration.
     const tools = options.tools ?? []
+    const policy = profile.modelPolicies.get(model.id)
+    const maxTools = policy?.supportsFunctionCalling === false ? 0 : policy?.maxTools
+    if (maxTools !== undefined && tools.length > maxTools) {
+      throw new LlmError(
+        `Model "${model.id}" accepts at most ${maxTools} tools, but this Agent supplies ${tools.length}. Choose another model or disable some tools.`,
+        'UNSUPPORTED_CONTENT',
+      )
+    }
     const needsPlaceholder = model.api === 'anthropic-messages' && updates.toolUpdate === 'in-history'
       && tools.every(tool => tool.deferLoading === true)
       && options.messages.some(message => message.role === 'developer'
@@ -448,7 +458,7 @@ export class PiAiAdapter extends LlmAdapter {
       : options
     const reasoning = resolveReasoningLevel(
       model,
-      options.reasoningEffort ?? profile.reasoning,
+      options.reasoningEffort ?? profile.reasoning ?? policy?.defaultReasoningEffort,
     )
     const apiKey = await this.config.resolveApiKey(options.provider, profile)
 

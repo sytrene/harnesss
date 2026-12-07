@@ -255,10 +255,13 @@ export interface ResolvedPiAiProviderProfile
    * own, so a catalog capability must not appear here.
    */
   configuredMaxTokens: ReadonlyMap<string, number>
+  modelPolicies: RouteCatalog['modelPolicies']
 }
 
 /** Plugin configuration: the provider routes this instance owns. */
 export interface Config {
+  /** Routes supplied by this distribution rather than declared by the user. */
+  builtInProviders?: readonly string[]
   /**
    * pi-ai provider routes, keyed by provider. An empty (or omitted) dict is
    * the dormant settings-driven posture: the adapter mounts with no routes
@@ -365,6 +368,9 @@ const modelFields = {
   // `{}`, and absent must stay distinguishable — it means "inherit the
   // installed catalog's capability", while `false` disables reasoning.
   reasoningEfforts: z.union([z.const(false), reasoningEfforts]),
+  defaultReasoningEffort: z.union(THINKING_LEVELS),
+  supportsFunctionCalling: z.boolean(),
+  maxTools: z.natural(),
   compat: compatProfile,
 }
 
@@ -407,6 +413,7 @@ const profile = z.object({
 
 /** Runtime schema for {@link Config}. */
 export const Config = z.object({
+  builtInProviders: z.array(z.string()),
   providers: z.dict(profile).default({}).volatile(),
 })
 
@@ -610,6 +617,7 @@ export function resolveProfiles(
       ...rest.headers === undefined ? {} : { headers: { ...rest.headers } },
       ...rest.thinkingBudgets === undefined ? {} : { thinkingBudgets: { ...rest.thinkingBudgets } },
       configuredMaxTokens: catalog?.configuredMaxTokens ?? new Map(),
+      modelPolicies: catalog?.modelPolicies ?? new Map(),
       modelErrors: catalog?.modelErrors ?? new Map(),
       ...piProvider === undefined ? {} : { piProvider },
       ...catalogError === undefined ? {} : { catalogError },

@@ -692,6 +692,22 @@ function assertOfferedCompatFields(
   }
 }
 
+/**
+ * Resolve selectable reasoning levels from pi-ai's public model metadata.
+ * @param model - model descriptor carrying reasoning support and wire mappings.
+ * @returns supported levels in pi-ai's escalation order.
+ */
+export function getSupportedThinkingLevels(model: Model<Api>): ModelThinkingLevel[] {
+  if (!model.reasoning) return ['off']
+  return THINKING_LEVELS.filter((level) => {
+    const mapped = model.thinkingLevelMap?.[level]
+    if (mapped === null) return false
+    if (level === 'xhigh' || level === 'max') return mapped !== undefined
+    return true
+  })
+}
+
+
 /** One configured model entry: an id plus the catalog fields it overrides. */
 export interface PiAiModelProfile {
   /** Model id sent to the provider and accepted by {@link GenerateOptions.model}. */
@@ -727,6 +743,12 @@ export interface PiAiModelProfile {
    * declares the offered levels and their wire spellings.
    */
   reasoningEfforts?: false | PiAiReasoningEfforts
+  /** Default effort selected for this model when the caller and route leave it unset. */
+  defaultReasoningEffort?: ModelThinkingLevel
+  /** Whether this model accepts function definitions, when the provider discloses it. */
+  supportsFunctionCalling?: boolean
+  /** Maximum number of declarations the deployment accepts for this model. */
+  maxTools?: number
   /** pi-ai wire-compatibility switches for this model, winning over the route's per field; one its protocol does not declare is refused. */
   compat?: PiAiCompatProfile
 }
@@ -936,6 +958,8 @@ export interface RouteCatalog {
    * picked, so only an explicit configuration lands here.
    */
   configuredMaxTokens: ReadonlyMap<string, number>
+  /** Optional per-model deployment policy, resolved with the model. */
+  modelPolicies: ReadonlyMap<string, Pick<PiAiModelProfile, 'defaultReasoningEffort' | 'supportsFunctionCalling' | 'maxTools'>>
 }
 
 /**
@@ -1001,6 +1025,7 @@ export function resolveRouteModels(
   assertOfferedCompatFields(provider, 'route', request.compat)
   const seen = new Set<string>()
   const configuredMaxTokens = new Map<string, number>()
+  const modelPolicies = new Map<string, Pick<PiAiModelProfile, 'defaultReasoningEffort' | 'supportsFunctionCalling' | 'maxTools'>>()
   const resolveEntry = (entry: PiAiModelProfile): Model<Api> => {
     assertOfferedCompatFields(provider, `model "${entry.id}"`, entry.compat)
     if (entry.id.length === 0) invalid(provider, 'has a model with an empty id')
@@ -1031,7 +1056,7 @@ export function resolveRouteModels(
     // Only a value the profile named is a deployment choice; the catalog's is
     // the model's capability and stays out of request defaults.
     if (entry.maxTokens !== undefined) configuredMaxTokens.set(entry.id, entry.maxTokens)
-    return {
+    const model: Model<Api> = {
       // The installed entry lays the floor, and the fields below override it.
       // Enumerating instead would silently drop every `Model` field this
       // package does not model — reasoning-level spellings, compatibility
@@ -1050,6 +1075,22 @@ export function resolveRouteModels(
       ...resolveModelReasoning(provider, entry, base),
       ...resolveModelCompat(provider, entry, request.compat, base, api),
     }
+    const { defaultReasoningEffort, supportsFunctionCalling, maxTools } = entry
+    if (defaultReasoningEffort !== undefined && (!model.reasoning ||
+        !getSupportedThinkingLevels(model).includes(defaultReasoningEffort))) {
+      invalid(provider, `model "${entry.id}" sets a default reasoning level it does not support`)
+    }
+    if (maxTools !== undefined && (!Number.isSafeInteger(maxTools) || maxTools < 0)) {
+      invalid(provider, `model "${entry.id}" maxTools must be a nonnegative integer`)
+    }
+    if (defaultReasoningEffort !== undefined || supportsFunctionCalling !== undefined || maxTools !== undefined) {
+      modelPolicies.set(entry.id, {
+        ...defaultReasoningEffort === undefined ? {} : { defaultReasoningEffort },
+        ...supportsFunctionCalling === undefined ? {} : { supportsFunctionCalling },
+        ...maxTools === undefined ? {} : { maxTools },
+      })
+    }
+    return model
   }
   const models: Model<Api>[] = []
   for (const entry of entries) {
@@ -1075,5 +1116,5 @@ export function resolveRouteModels(
     invalid(provider, `sets compat "${field}", but no model on the route speaks a protocol that takes it;`
       + ` it exists on ${takers.join(', ')}`)
   }
-  return { models: serviceableModels, configuredMaxTokens, modelErrors }
+  return { models: serviceableModels, configuredMaxTokens, modelPolicies, modelErrors }
 }

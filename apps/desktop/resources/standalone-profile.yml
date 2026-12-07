@@ -3,8 +3,14 @@
 - id: ui-account-notifications
   disabled: true
 
+- id: llm-deepseek
+  disabled: true
+- id: llm-deepseek-account
+  disabled: true
+
 - id: llm-pi-ai
   config:
+    builtInProviders: [venice]
     providers:
       venice:
         displayName: Venice AI
@@ -17,6 +23,15 @@
             input: [text, image]
             contextWindow: 256000
             maxTokens: 65536
+            supportsFunctionCalling: true
+            defaultReasoningEffort: low
+            reasoningEfforts:
+              off: "none"
+              low: low
+              medium: medium
+              high: high
+            compat:
+              supportsReasoningEffort: true
 - id: agent-default-model
   config:
     provider: venice

@@ -154,6 +154,14 @@ function adopt(candidate: LlmDiscoveredModel): ModelDraft {
     ...candidate.contextWindow === undefined ? {} : { contextWindow: candidate.contextWindow },
     ...candidate.maxTokens === undefined ? {} : { maxTokens: candidate.maxTokens },
     ...candidate.inputModalities === undefined ? {} : { input: [...candidate.inputModalities] },
+    ...candidate.supportsFunctionCalling === undefined ? {} : { supportsFunctionCalling: candidate.supportsFunctionCalling },
+    ...candidate.defaultReasoningEffort === undefined ? {} : {
+      defaultReasoningEffort: candidate.defaultReasoningEffort === 'none' ? 'off' : candidate.defaultReasoningEffort,
+    },
+    ...candidate.reasoningEfforts === undefined ? {} : {
+      reasoningEfforts: { ...candidate.reasoningEfforts },
+      compat: { supportsReasoningEffort: true },
+    },
   }
 }
 

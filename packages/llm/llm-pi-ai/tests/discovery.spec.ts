@@ -595,3 +595,36 @@ describe('recorded provider listings', () => {
     await expect(ctx.llm.discoverModels('llm-pi-ai', { baseURL: server.url, api })).resolves.toEqual(models)
   })
 })
+
+it('reads Venice text model metadata without assuming unsupported reasoning levels or tool limits', async () => {
+  const reply = vi.fn(async () => Response.json({
+    data: [
+      { id: 'other-media', type: 'image' },
+      { id: 'retired', type: 'text', offline: true },
+      {
+        id: 'qwen3-6-27b', type: 'text', name: 'Qwen 3.6 27B',
+        model_spec: {
+          availableContextTokens: 256_000, maxCompletionTokens: 65_536,
+          capabilities: {
+            supportsVision: true, supportsFunctionCalling: true, supportsReasoningEffort: true,
+            reasoningEffortOptions: ['none', 'low', 'high', 'future'], defaultReasoningEffort: 'low',
+          },
+        },
+      },
+      {
+        id: 'unsupported-effort', type: 'text',
+        model_spec: { capabilities: { supportsReasoningEffort: false, reasoningEffortOptions: ['low'] } },
+      },
+    ],
+  }))
+  vi.stubGlobal('fetch', reply)
+  await expect(discoverModels({ provider: 'venice', baseURL: 'https://api.venice.ai/api/v1' })).resolves.toEqual([
+    {
+      id: 'qwen3-6-27b', name: 'Qwen 3.6 27B', contextWindow: 256_000, maxTokens: 65_536,
+      inputModalities: ['text', 'image'], supportsFunctionCalling: true, defaultReasoningEffort: 'low',
+      reasoningEfforts: { off: 'none', low: 'low', high: 'high' },
+    },
+    { id: 'unsupported-effort', name: 'unsupported-effort' },
+  ])
+  expect(reply).toHaveBeenCalledWith('https://api.venice.ai/api/v1/models?type=text', expect.objectContaining({ redirect: 'error' }))
+})
