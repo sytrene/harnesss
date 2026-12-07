@@ -195,6 +195,7 @@ const harness = await vi.hoisted(async () => {
     getVersion: () => '1.0.0',
     getAppPath: (): string => 'desktop-test-app',
     setAppLogsPath: vi.fn(),
+    setPath: vi.fn(),
     getPath: vi.fn<(name: string) => string>(),
     setAboutPanelOptions: vi.fn<(options: Electron.AboutPanelOptionsOptions) => void>(),
     requestSingleInstanceLock: () => true,
@@ -456,6 +457,7 @@ vi.mock('../src/welcome-backend.ts', () => ({
       analyticsEnabled: async () => harness.analyticsEnabled,
       report: harness.analytics,
       readLocalePreference: async () => null,
+      readPreferences: async () => ({ localePreference: null, themePreference: 'system' }),
       read: async (): Promise<unknown> => (await harness.hosts.at(-1)!.fetch()).json() as Promise<unknown>,
       save: async () => ({ ok: true }),
       account: { watch: harness.watchAccount, state: async () => ({ status: 'signed-out', attempt: null }) },
@@ -537,6 +539,22 @@ afterEach(async () => {
 })
 
 describe('desktop main startup', () => {
+  it('enters the standalone workspace without a DeepSeek account or API key', async () => {
+    harness.app.name = 'Personal AI Desktop'
+    onTestFinished(() => { harness.app.name = 'Desktop test' })
+    vi.stubEnv('DSH_HOME', 'official-home')
+    vi.stubEnv('DSH_TELEMETRY_DISABLED', undefined)
+    await readyForUpdate()
+    await harness.windows[0]!.shown.promise
+    expect(harness.watchAccount).not.toHaveBeenCalled()
+    expect(harness.windows).toHaveLength(1)
+    expect(harness.windows[0]!.isVisible()).toBe(true)
+    expect(harness.app.setAsDefaultProtocolClient).toHaveBeenCalledWith('personal-ai-desktop')
+    expect(harness.app.setPath).toHaveBeenCalledWith('userData',
+      join(harness.app.getPath('appData'), 'personal-ai-desktop'))
+    expect(harness.hosts[0]?.options.environment?.DSH_HOME).toMatch(/\.personal-ai-desktop$/u)
+  })
+
   it.each([true, false])('selects the package manager before Host startup (packaged=%s)', async (packaged) => {
     harness.app.isPackaged = packaged
     await readyForUpdate()

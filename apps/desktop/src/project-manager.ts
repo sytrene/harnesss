@@ -9,6 +9,8 @@ import {
   realpathSync,
   closeSync,
   readFileSync,
+  copyFileSync,
+  constants,
   unlinkSync,
   writeFileSync,
   writeSync,
@@ -66,6 +68,7 @@ export class DesktopProjectManager {
   constructor(
     readonly paths: DesktopPaths,
     readonly runtime: { readonly dsh: string },
+    readonly initialPatch?: string,
   ) {}
 
   /**
@@ -85,7 +88,7 @@ export class DesktopProjectManager {
       // Validation only: an unreadable or mismatched runtime descriptor stops preparation before the Host starts.
       readDesktopRuntime(this.runtime.dsh)
       migrateProfileSettings(this.paths.profile)
-      createPluginProfile(this.paths.profile)
+      createPluginProfile(this.paths.profile, this.initialPatch)
       removeLinkProjections(this.paths.profile)
     })
   }
@@ -171,7 +174,15 @@ export function createDevelopmentProjectMetadata(projectDir: string, release: De
 }
 
 /** Initialize the desktop profile and retain its private bundle in existing compositions. */
-export function createPluginProfile(projectDir: string): void {
+export function createPluginProfile(projectDir: string, initialPatch?: string): void {
+  if (initialPatch !== undefined) {
+    mkdirSync(projectDir, { recursive: true })
+    try {
+      copyFileSync(initialPatch, join(projectDir, 'cordis.patch.yml'), constants.COPYFILE_EXCL)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    }
+  }
   initProfile(projectDir, DESKTOP_BUNDLES)
   const manifest = readProfileManifest('dsh', projectDir)
   const bundles = manifest.dsh?.profile?.bundles ?? []

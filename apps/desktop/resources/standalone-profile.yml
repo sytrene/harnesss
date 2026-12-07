@@ -1,0 +1,23 @@
+- id: ui-settings-account
+  disabled: true
+- id: ui-account-notifications
+  disabled: true
+
+- id: llm-pi-ai
+  config:
+    providers:
+      venice:
+        displayName: Venice AI
+        api: openai-completions
+        baseURL: https://api.venice.ai/api/v1
+        apiKeyEnv: VENICE_API_KEY
+        models:
+          - id: qwen3-6-27b
+            name: Qwen 3.6 27B
+            input: [text, image]
+            contextWindow: 256000
+            maxTokens: 65536
+- id: agent-default-model
+  config:
+    provider: venice
+    model: qwen3-6-27b

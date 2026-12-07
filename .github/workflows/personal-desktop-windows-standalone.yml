@@ -1,0 +1,78 @@
+name: Personal AI Desktop · Windows standalone
+
+on:
+  push:
+    branches: [personal-ai-desktop/windows-standalone]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-2025
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      DSH_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify checked-out source and enable symlinks
+        run: |
+          $head = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $head -ne $env:GITHUB_SHA) { throw "Unexpected source commit: $head" }
+          New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'standalone-logs') | Out-Null
+          $head | Set-Content (Join-Path $env:RUNNER_TEMP 'standalone-logs/source-sha.txt')
+          reg add 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock' /t REG_DWORD /f /v AllowDevelopmentWithoutDevLicense /d 1
+          exit $LASTEXITCODE
+      - uses: pnpm/action-setup@v5.0.0
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: '24.22.3'
+      - uses: actions/setup-dotnet@v5.4.0
+        with:
+          dotnet-version: '10.0.x'
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Check standalone packaging configuration and tools
+        run: pnpm run package:desktop:win:x64:standalone --check
+      - name: Build the unsigned Windows x64 installer and smoke-test the bundled runtime
+        run: pnpm run package:desktop:win:x64:standalone
+      - name: Run packaging, signed-out startup and Provider regressions
+        run: |
+          pnpm exec vitest run apps/desktop/tests/package-target.spec.ts apps/desktop/tests/desktop-package-environment.spec.ts apps/desktop/tests/installer-packaging.spec.ts apps/desktop/tests/main-startup.spec.ts apps/desktop/tests/welcome-host.spec.ts packages/llm/llm-pi-ai/tests/egress.spec.ts 2>&1 |
+            Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'standalone-logs/tests.log')
+          exit $LASTEXITCODE
+      - name: Check unsigned installer and write SHA-256
+        run: |
+          $directory = 'apps/desktop/.desktop-build/targets/win-x64/standalone-artifacts'
+          $installer = @(Get-ChildItem -LiteralPath $directory -Filter 'personal-ai-desktop-*-standalone-unsigned.exe' -File)
+          if ($installer.Count -ne 1) { throw "Expected exactly one standalone installer, found $($installer.Count)" }
+          $exe = $installer[0]
+          if ((Get-AuthenticodeSignature -LiteralPath $exe.FullName).Status -ne 'NotSigned') {
+            throw 'The standalone installer must be unsigned.'
+          }
+          $hash = (Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $($exe.Name)" | Set-Content -Encoding ascii (Join-Path $directory 'SHA256SUMS.txt')
+      - name: Upload standalone Windows installer
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: personal-ai-desktop-windows-x64-unsigned-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            apps/desktop/.desktop-build/targets/win-x64/standalone-artifacts/personal-ai-desktop-*-standalone-unsigned.exe
+            apps/desktop/.desktop-build/targets/win-x64/standalone-artifacts/SHA256SUMS.txt
+          if-no-files-found: error
+      - name: Upload standalone build logs
+        if: always()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: personal-ai-desktop-windows-logs-${{ github.run_id }}-${{ github.run_attempt }}
+          include-hidden-files: true
+          path: |
+            ${{ runner.temp }}/standalone-logs/
+            apps/desktop/.desktop-build/packaging-runs/
+          if-no-files-found: warn

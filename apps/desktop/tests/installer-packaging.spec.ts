@@ -18,6 +18,34 @@ vi.mock('node:fs/promises', async importOriginal => ({
 }))
 
 describe('installer preparation preserves application dependencies', () => {
+  it('isolates the standalone Windows installer without embedding update services', async () => {
+    const { standaloneWindowsPackageEnvironment, validateDesktopPackageEnvironment } =
+      await import('../scripts/desktop-package-environment.mjs')
+    const { createElectronBuilderConfig } = await import('../scripts/electron-builder-config.mjs')
+    const environment = standaloneWindowsPackageEnvironment({
+      DSH_PACKAGING_PRESET: 'production', DSH_DESKTOP_MANDATORY_UPDATE_CONFIG: 'old-policy',
+      DSH_DESKTOP_WINDOWS_TOKEN_PIN: 'unused',
+    })
+    const target = { platform: 'win32', arch: 'x64' } as const
+    expect(environment).not.toHaveProperty('DSH_PACKAGING_PRESET')
+    expect(environment).not.toHaveProperty('DSH_DESKTOP_MANDATORY_UPDATE_CONFIG')
+    expect(environment).not.toHaveProperty('DSH_DESKTOP_WINDOWS_TOKEN_PIN')
+    validateDesktopPackageEnvironment(environment, target, { standalone: true, unsigned: true })
+    expect(() => validateDesktopPackageEnvironment(environment, target, { unsigned: true }))
+      .toThrow('DSH_DESKTOP_MANDATORY_UPDATE_TEST_ORIGIN')
+    const config = createElectronBuilderConfig(environment, 'win32', 'x64')
+    expect(config).toMatchObject({
+      appId: 'com.sytrene.personal-ai-desktop',
+      productName: 'Personal AI Desktop',
+      protocols: [{ name: 'Personal AI Desktop', schemes: ['personal-ai-desktop'] }],
+      extraMetadata: { name: 'personal-ai-desktop', dshDesktopStandalone: true },
+      publish: null,
+    })
+    expect(config.extraMetadata).not.toHaveProperty('dshMandatoryUpdatePolicy')
+    expect(config.win?.forceCodeSigning).toBe(false)
+    expect(config.nsis?.include).toMatch(/standalone-installer\.nsh$/u)
+  })
+
   it.each(['win32', 'darwin'] as const)('rejects a missing production policy before signing on %s', async (platform) => {
     const { createElectronBuilderConfig } = await import('../scripts/electron-builder-config.mjs')
     expect(() => createElectronBuilderConfig({ DSH_DESKTOP_APP_ID: 'com.example.installer',

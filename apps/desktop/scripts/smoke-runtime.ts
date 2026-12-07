@@ -5,6 +5,8 @@ import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execFile } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import assert from 'node:assert/strict'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { readPrimaryRuntime, workspaceDependencyPaths } from '../../../packages/skill/tool-workspace-dependencies/src/index.ts'
@@ -39,6 +41,7 @@ export async function smokeDesktopRuntime(
   root: string, node: string, runtime: DesktopRuntimeDescriptor, environment: NodeJS.ProcessEnv, resourcesRuntime: string,
 ): Promise<void> {
   const home = mkdtempSync(join(tmpdir(), 'dsh-desktop-smoke-'))
+  const standalone = environment.DSH_DESKTOP_STANDALONE === '1'
   const profile = join(home, 'profiles', 'desktop')
   const hostEnvironment = {
     ...Object.fromEntries(Object.entries(environment).filter(([name]) => !/^(?:npm|pnpm|corepack)_/iu.test(name))),
@@ -55,7 +58,8 @@ export async function smokeDesktopRuntime(
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     writeFileSync(join(home, 'npmrc'), '')
-    createPluginProfile(profile)
+    const initialPatch = standalone ? fileURLToPath(new URL('../resources/standalone-profile.yml', import.meta.url)) : undefined
+    createPluginProfile(profile, initialPatch)
     const pluginName = 'desktop-runtime-smoke-plugin'
     const plugin = join(home, pluginName)
     mkdirSync(plugin, { recursive: true })
@@ -181,12 +185,37 @@ export function apply(ctx) {
     manifest.dependencies = { ...manifest.dependencies, [pluginName]: `file:${plugin}` }
     manifest.dsh.profile.bundles.push(pluginName)
     writeFileSync(join(profile, 'package.json'), JSON.stringify(manifest))
-    writeFileSync(join(profile, 'cordis.patch.yml'), '- id: webserver\n  config:\n    host: 127.0.0.1\n    port: 0\n')
+    appendFileSync(join(profile, 'cordis.patch.yml'), '\n- id: webserver\n  config:\n    host: 127.0.0.1\n    port: 0\n')
     const ready = await Promise.race([host.start(), new Promise<never>((_, reject) => {
       timer = setTimeout(() => { reject(new Error('desktop runtime: Host readiness exceeded 120 seconds')) }, 120_000)
     })])
     clearTimeout(timer)
     const cookie = ready.authenticationCookie
+    if (standalone) {
+      const rpc = async (method: string, args: object = {}): Promise<unknown> => {
+        const rpcId = randomUUID()
+        const result = await fetch(new URL(`/api/${method}`, ready.url), {
+          method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15_000),
+          headers: { 'content-type': 'application/json', cookie },
+          body: JSON.stringify({ type: 'client-request', method, rpcId, payload: { args } }),
+        })
+        assert.equal(result.status, 200, method)
+        const reply = await result.json() as { rpcId: string, result: { ok: boolean, value: unknown } }
+        assert.equal(reply.rpcId, rpcId)
+        assert.equal(reply.result.ok, true, method)
+        return reply.result.value
+      }
+      assert.equal((await rpc('account/getState') as { status: string }).status, 'signed-out')
+      const providers = await rpc('llm/listConfigurableProviders') as { provider: string, displayName: string, error?: string }[]
+      const venice = providers.find(provider => provider.provider === 'venice')
+      assert.equal(venice?.displayName, 'Venice AI')
+      assert.equal(venice?.error, undefined)
+      await rpc('credentials/set', { ref: 'VENICE_API_KEY', value: 'local-ci-smoke-key' })
+      const credentials = await rpc('credentials/describe', { refs: ['VENICE_API_KEY'] }) as Record<string, { configured: boolean }>
+      assert.equal(credentials.VENICE_API_KEY?.configured, true)
+      assert.equal((await rpc('account/getState') as { status: string }).status, 'signed-out')
+      console.log('desktop runtime: signed-out Host exposes Venice and stores its API credential through the generic provider flow')
+    }
     const response = await fetch(new URL('/', ready.url), { headers: { cookie } })
     if (response.status !== 200 || !(await response.text()).includes('<html')) {
       throw new Error('desktop runtime: packaged frontend smoke failed')

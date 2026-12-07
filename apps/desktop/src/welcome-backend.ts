@@ -23,6 +23,8 @@ export interface DesktopWelcomeBackend {
   report(event: ProductEvent): Promise<void>
   /** @returns Configured-key presence and the shared language and theme preferences, without credential values. */
   read(): Promise<WelcomeState>
+  /** @returns Workspace preferences without requesting account or credential metadata. */
+  readPreferences(): Promise<Pick<WelcomeState, 'localePreference' | 'themePreference'>>
   /** @returns The saved UI language without account or provider requests. */
   readLocalePreference(): Promise<string | null>
   /**
@@ -132,6 +134,11 @@ export function connectDesktopWelcome(
   return {
     account,
     read,
+    async readPreferences() {
+      const settings = await invoke({ namespace: 'settings', method: 'describe', args: {} })
+      if (!record(settings) || !Array.isArray(settings.namespaces)) throw new Error('desktop welcome: missing settings namespaces')
+      return { localePreference: localePreference(settings.namespaces), themePreference: themePreference(settings.namespaces) }
+    },
     async analyticsEnabled() {
       const enabled = await invoke({ namespace: 'productAnalytics', method: 'enabled', args: {} }, AbortSignal.timeout(1000))
       if (typeof enabled !== 'boolean') throw new Error('desktop analytics: invalid collection policy')
