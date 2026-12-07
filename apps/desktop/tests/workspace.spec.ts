@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -91,6 +91,19 @@ it('keeps defaults and restores a selected custom app with its original partitio
   expect((await WorkspaceStorage.open(path)).active).toBe(HARNESS)
 })
 
+it('migrates the existing workspace and persists all application navigation modes independently of selection', async () => {
+  const path = await configPath()
+  await writeFile(path, JSON.stringify({ version: 1, active: 'venice', custom: [] }))
+  const workspace = await WorkspaceStorage.open(path)
+  expect(workspace.rail).toBe('icons')
+  for (const rail of ['expanded', 'hidden', 'icons'] as const) {
+    await workspace.setRail(rail)
+    const restored = await WorkspaceStorage.open(path)
+    expect(restored.rail).toBe(rail)
+    expect(restored.active).toBe('venice')
+  }
+})
+
 it('keeps views alive, isolates sessions and reuses the Harness settings command', async () => {
   const owner = Object.assign(new EventEmitter(), {
     isDestroyed: () => false,
@@ -112,6 +125,9 @@ it('keeps views alive, isolates sessions and reuses the Harness settings command
   })
   expect(options.webPreferences).not.toHaveProperty('preload')
   expect(venice.setBounds).toHaveBeenCalledWith({ x: 250, y: 100, width: 1030, height: 700 })
+  await views.request({ kind: 'rail', mode: 'hidden' })
+  await views.request({ kind: 'layout', bounds: { x: 0, y: 80, width: 1600, height: 1200 } })
+  expect(venice.setBounds).toHaveBeenLastCalledWith({ x: 0, y: 100, width: 1280, height: 700 })
   const popup = venice.webContents.setWindowOpenHandler.mock.calls[0][0]
   expect(popup({ url: 'https://accounts.example.com/' }).overrideBrowserWindowOptions.webPreferences.session)
     .toBe(options.webPreferences.session)

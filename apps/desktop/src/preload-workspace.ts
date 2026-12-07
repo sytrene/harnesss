@@ -1,18 +1,17 @@
 /** The workspace chrome lives in the owned app document. Remote views receive no preload. */
 import { ipcRenderer } from 'electron'
 import { WINDOWS_TITLEBAR_HEIGHT } from './windows-layout.ts'
-import { DEFAULT_SITES, HARNESS, WORKSPACE_IPC, type WorkspaceRequest, type WorkspaceSnapshot } from './workspace-model.ts'
+import { DEFAULT_SITES, HARNESS, WORKSPACE_IPC, type WorkspaceRail, type WorkspaceRequest, type WorkspaceSnapshot } from './workspace-model.ts'
 
 const style = `
 :host {
-  --ink:#171f30; --muted:#5c6679; --rail:#f4f5f9; --line:#dce1eb; --surface:#fcfdff;
-  --hover:#e9edf4; --active:#e2e9fb; --accent:#263d78; --alert:#a43d3d;
+  --ink:var(--dsw-alias-label-primary,#222); --muted:var(--dsw-alias-label-secondary,#666); --rail:var(--dsw-specific-sidebar-fill,#f5f5f5); --line:var(--dsw-alias-border-l3,#ddd); --surface:var(--dsw-alias-button-elevated-fill,#fff);
+  --hover:var(--dsw-alias-interactive-bg-hover,#e9edf4); --active:var(--dsw-alias-interactive-bg-hover,#e2e9fb); --accent:var(--dsw-alias-label-primary,#263d78); --alert:#a43d3d;
   position:fixed; inset:0; z-index:30; pointer-events:none;
-  color:var(--ink); font:14px/1.45 "Segoe UI",system-ui,sans-serif;
+  color:var(--ink); font:inherit;
 }
 :host-context(body[data-ds-dark-theme]) {
-  --ink:#e9edf7; --muted:#a8b3c7; --rail:#171d2a; --line:#333d50; --surface:#1e2635;
-  --hover:#273247; --active:#303e60; --accent:#c3d2ff; --alert:#ffabab;
+  --alert:#ffabab;
 }
 * { box-sizing:border-box }
 [hidden] { display:none!important }
@@ -23,13 +22,13 @@ button:disabled { opacity:.38; cursor:default }
 button:focus-visible,input:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
 aside { pointer-events:auto; position:absolute; inset:var(--caption) auto 0 0; width:var(--rail-width);
   display:flex; flex-direction:column; gap:14px; background:var(--rail); border-right:1px solid var(--line);
-  padding:17px 12px 13px; overflow:auto }
+  padding:8px 6px 10px; overflow:auto }
 .brand { display:flex; align-items:center; gap:9px; padding:3px 6px 10px; font-size:13px; font-weight:650 }
 .mark { display:inline-grid; place-items:center; width:27px; height:27px; flex:none; border-radius:8px;
   color:white; background:#273f7e; font-weight:700; font-size:13px }
 nav { display:flex; flex-direction:column; gap:4px }
 .nav-button { display:flex; align-items:center; gap:9px; min-height:38px; padding:6px 8px; text-align:left;
-  flex:1; min-width:0; font-weight:580 }
+  flex:1; min-width:0; font-weight:500 }
 .nav-button[aria-current="page"] { color:var(--accent); background:var(--active) }
 .badge { width:23px; height:23px; flex:none; border-radius:7px; display:grid; place-items:center; font-size:11px;
   font-weight:700; color:var(--accent); background:var(--surface); border:1px solid var(--line) }
@@ -56,6 +55,12 @@ input { min-width:0; width:100%; color:var(--ink); border:1px solid var(--line);
   border-radius:7px; color:var(--muted); font-size:12px; user-select:text; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .status { color:var(--muted); font-size:11px; max-width:34%; line-height:1.15 }
 .viewport { position:absolute; inset:calc(var(--caption) + 50px) 0 0 var(--rail-width); background:var(--surface) }
+.recovery { pointer-events:auto; position:absolute; top:var(--recovery-top); left:4px; -webkit-app-region:no-drag; z-index:1;
+  width:26px; height:28px; color:var(--ink); background:var(--rail); border:1px solid var(--line) }
+:host([data-rail="icons"]) :is(.brand-name,.nav-name,.group-label,.utility,.remove,.mark) { display:none }
+:host([data-rail="icons"]) .nav-button { justify-content:center; padding-inline:0 }
+:host([data-rail="icons"]) .brand { padding-inline:0; justify-content:center }
+:host([data-rail="hidden"]) aside { display:none }
 .error { margin:0; font-size:11px; color:var(--alert); overflow-wrap:anywhere }
 @media(max-width:750px) { aside { padding-inline:8px } .brand { padding-left:5px } }
 `
@@ -63,7 +68,8 @@ input { min-width:0; width:100%; color:var(--ink); border:1px solid var(--line);
 const copy = {
   en: {
     sites: 'Web apps', custom: 'Custom', add: 'Add website', name: 'Name', url: 'HTTPS address',
-    settings: 'Settings', cancel: 'Cancel', save: 'Add', remove: 'Remove',
+    prefs: 'App navigation', expanded: 'Show labels', icons: 'Show icons', hidden: 'Hide app navigation',
+    harness: 'Return to Harness', cancel: 'Cancel', save: 'Add', remove: 'Remove',
     removeConfirm: 'Remove this Web App and clear its local sign-in data?',
     home: 'Website home', back: 'Back', forward: 'Forward', reload: 'Reload',
     loading: 'Loading…', failed: 'Page failed to load', saved: 'Download saved', interrupted: 'Download did not finish',
@@ -71,7 +77,8 @@ const copy = {
   },
   zh: {
     sites: '网页应用', custom: '自定义', add: '添加网站', name: '名称', url: 'HTTPS 网址',
-    settings: '设置', cancel: '取消', save: '添加', remove: '移除',
+    prefs: '应用导航', expanded: '显示名称', icons: '仅显示图标', hidden: '隐藏应用导航',
+    harness: '返回 Harness', cancel: '取消', save: '添加', remove: '移除',
     removeConfirm: '移除此网页应用，并清除它的本地登录数据？',
     home: '网站首页', back: '返回', forward: '前进', reload: '刷新',
     loading: '加载中…', failed: '页面加载失败', saved: '下载已保存', interrupted: '下载未完成',
@@ -110,12 +117,14 @@ function mount(root: HTMLElement, initial: WorkspaceSnapshot): void {
   sheet.replaceSync(style)
   shadow.adoptedStyleSheets = [sheet]
   const aside = element('aside')
+  document.documentElement.dataset.personalDesktop = 'true'
   const brand = element('div', 'brand')
   brand.append(element('span', 'mark', 'P'), element('span', 'brand-name', 'Personal AI Desktop'))
   const nav = element('nav')
   const utility = element('div', 'utility')
   const add = button('＋')
-  const settings = button('⚙')
+  const railToggle = button('☰')
+  brand.prepend(railToggle)
   const error = element('p', 'error')
   error.setAttribute('role', 'alert')
   error.hidden = true
@@ -136,9 +145,12 @@ function mount(root: HTMLElement, initial: WorkspaceSnapshot): void {
   const cancel = button('')
   actions.append(save, cancel)
   form.append(nameLabel, urlLabel, actions)
-  utility.append(error, form, add, settings)
+  utility.append(error, form, add)
   aside.append(brand, nav, utility)
   const toolbar = element('div', 'toolbar')
+  const recovery = button('☰', 'recovery')
+  const showRail = button('☰', 'tool')
+  const returnToHarness = button('⌂', 'tool')
   const back = button('‹', 'tool')
   const forward = button('›', 'tool')
   const reload = button('↻', 'tool')
@@ -147,14 +159,16 @@ function mount(root: HTMLElement, initial: WorkspaceSnapshot): void {
   const origin = element('span', 'origin')
   const status = element('span', 'status')
   status.setAttribute('role', 'status')
-  toolbar.append(back, forward, reload, home, origin, status, external)
+  toolbar.append(returnToHarness, showRail, back, forward, reload, home, origin, status, external)
   const viewport = element('div', 'viewport')
   viewport.setAttribute('aria-hidden', 'true')
-  shadow.append(aside, toolbar, viewport)
+  shadow.append(aside, toolbar, viewport, recovery)
   document.body.append(host)
 
   let snapshot = initial
   let navKey = ''
+  let webRail: WorkspaceRail = 'hidden'
+  const railMode = (): WorkspaceRail => snapshot.active === HARNESS ? snapshot.rail : webRail
   let frame = 0
   function setError(text: string): void {
     error.textContent = text
@@ -172,17 +186,31 @@ function mount(root: HTMLElement, initial: WorkspaceSnapshot): void {
       const variables = document.documentElement.dataset
       const caption = variables.fullscreen === 'true' ? 0
         : process.platform === 'win32' ? WINDOWS_TITLEBAR_HEIGHT : process.platform === 'darwin' ? 44 : 0
-      const rail = innerWidth <= 750 ? 168 : 218
+      const mode = railMode()
+      const web = snapshot.active !== HARNESS
+      const rail = mode === 'expanded' ? (innerWidth <= 750 ? 150 : 184) : mode === 'icons' ? 48 : 0
+      host.dataset.rail = mode
+      recovery.hidden = web || mode !== 'hidden'
+      const names = label()
+      railToggle.title = mode === 'expanded' ? names.icons : names.hidden
+      railToggle.setAttribute('aria-label', railToggle.title)
+      recovery.title = names.expanded
+      recovery.setAttribute('aria-label', names.expanded)
+      // Reserve a small control gutter only for Harness when its application rail is hidden.
+      const inset = !web && mode === 'hidden' && caption === 0 ? 32 : rail
+      host.style.setProperty('--recovery-top', caption === 0 ? '2px' : '3px')
       host.style.setProperty('--rail-width', `${rail}px`)
       host.style.setProperty('--caption', `${caption}px`)
-      root.style.marginLeft = `${rail}px`
-      root.style.width = `calc(100% - ${rail}px)`
+      root.style.marginLeft = `${inset}px`
+      root.style.width = `calc(100% - ${inset}px)`
       const { x, y, width, height } = viewport.getBoundingClientRect()
       void invoke({ kind: 'layout', bounds: { x, y, width, height } }).catch(() => undefined)
     })
   }
   function render(current: WorkspaceSnapshot): void {
     const activeChanged = current.active !== snapshot.active
+    const previousRail = snapshot.rail
+    if (activeChanged) webRail = 'hidden'
     snapshot = current
     const names = label()
     const key = JSON.stringify([names.sites, current.active, current.sites])
@@ -223,7 +251,12 @@ function mount(root: HTMLElement, initial: WorkspaceSnapshot): void {
         control.setAttribute('aria-label', caption)
       }
       markUtility(add, '＋', names.add)
-      markUtility(settings, '⚙', names.settings)
+      for (const control of [railToggle, recovery, showRail]) {
+        control.title = names.prefs
+        control.setAttribute('aria-label', names.prefs)
+      }
+      returnToHarness.title = names.harness
+      returnToHarness.setAttribute('aria-label', names.harness)
       nameLabel.replaceChildren(document.createTextNode(names.name), name)
       urlLabel.replaceChildren(document.createTextNode(names.url), url)
       save.textContent = names.save
@@ -234,7 +267,10 @@ function mount(root: HTMLElement, initial: WorkspaceSnapshot): void {
       }
     }
     const site = current.active !== HARNESS
-    if (activeChanged || root.style.visibility === '') root.style.visibility = site ? 'hidden' : 'visible'
+    if (activeChanged || root.style.visibility === '') {
+      root.style.visibility = site ? 'hidden' : 'visible'
+      root.inert = site
+    }
     toolbar.hidden = !site
     viewport.hidden = !site
     origin.textContent = current.page?.url ?? current.sites.find(item => item.id === current.active)?.url ?? ''
@@ -246,12 +282,27 @@ function mount(root: HTMLElement, initial: WorkspaceSnapshot): void {
     status.textContent = current.page?.pending ? names.loading
       : notice === 'load-failed' ? names.failed : notice === 'download-completed' ? names.saved
         : notice === 'download-failed' ? names.interrupted : ''
-    if (activeChanged && site) layout()
+    if (activeChanged || previousRail !== current.rail) layout()
   }
 
+  function setRail(mode: WorkspaceRail): void {
+    form.hidden = true
+    if (snapshot.active === HARNESS) send({ kind: 'rail', mode })
+    else {
+      webRail = mode
+      layout()
+    }
+  }
+
+  railToggle.onclick = () => {
+    const mode = railMode()
+    setRail(mode === 'expanded' ? 'icons' : 'hidden')
+  }
+  recovery.onclick = () => { setRail('expanded') }
+  showRail.onclick = () => { setRail(webRail === 'hidden' ? 'expanded' : 'hidden') }
+  returnToHarness.onclick = () => { send({ kind: 'select', id: HARNESS }) }
   add.onclick = () => { form.hidden = !form.hidden; if (!form.hidden) name.focus(); setError('') }
   cancel.onclick = () => { form.hidden = true; setError(''); add.focus() }
-  settings.onclick = () => { form.hidden = true; send({ kind: 'settings' }) }
   back.onclick = () => { send({ kind: 'back' }) }
   forward.onclick = () => { send({ kind: 'forward' }) }
   reload.onclick = () => { send({ kind: 'reload' }) }

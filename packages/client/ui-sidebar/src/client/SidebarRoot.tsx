@@ -272,7 +272,7 @@ export function SidebarRoot({
         onClick={() => { toggleSidebar() }}
       >
         {!wide && !windowsTitlebar && (
-          <span className={css.railMark} aria-hidden="true">
+          <span className={css.railMark} data-harness-build-brand aria-hidden="true">
             {renderSlot('sidebar.brand.mark', { size: 24 }, { fallback: <FishLogo size={24} /> })}
           </span>
         )}
@@ -337,11 +337,11 @@ export function SidebarRoot({
             </span>
           )
           return darwinDesktop || !canStartSession
-            ? <span className={clsx(css.brand, css.wide)}>{identity}</span>
+            ? <span className={clsx(css.brand, css.wide)} data-harness-build-brand>{identity}</span>
             : (
               <button
                 type="button"
-                className={clsx(css.brand, css.wide)}
+                className={clsx(css.brand, css.wide)} data-harness-build-brand
                 aria-label={t('session.new.label')}
                 aria-keyshortcuts={newShortcut?.aria}
                 onClick={(event) => {

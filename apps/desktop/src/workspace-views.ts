@@ -1,7 +1,7 @@
 /** Dedicated Chromium sessions and native views for the personal workspace. */
 import { type BrowserWindow, WebContentsView, session, shell, type Session, type WebContents, type WebPreferences } from 'electron'
 import { HARNESS, WORKSPACE_IPC, type WorkspaceRectangle, type WorkspaceSite, type WorkspaceSnapshot } from './workspace-model.ts'
-import { WorkspaceStorage, workspaceNetworkUrl } from './workspace-storage.ts'
+import { isWorkspaceRail, WorkspaceStorage, workspaceNetworkUrl } from './workspace-storage.ts'
 
 type Notice = NonNullable<WorkspaceSnapshot['page']>['notice']
 
@@ -99,6 +99,10 @@ export class WorkspaceViews {
         this.bounds = rectangle('bounds' in command ? command.bounds : undefined)
         this.position()
         break
+      case 'rail':
+        if (!('mode' in command) || !isWorkspaceRail(command.mode)) throw new Error('Invalid navigation mode.')
+        await this.storage.setRail(command.mode)
+        break
       case 'select':
         if (!('id' in command) || typeof command.id !== 'string') throw new Error('Web App not found.')
         await this.storage.select(command.id)
@@ -151,12 +155,12 @@ export class WorkspaceViews {
   }
 
   private snapshot(): WorkspaceSnapshot {
-    const { active, sites } = this.storage
+    const { active, sites, rail } = this.storage
     const page = this.views.get(active)
     const contents = page?.view.webContents
-    if (page === undefined || contents === undefined || contents.isDestroyed()) return { active, sites }
+    if (page === undefined || contents === undefined || contents.isDestroyed()) return { active, sites, rail }
     return {
-      active, sites,
+      active, sites, rail,
       page: {
         url: workspaceNetworkUrl(contents.getURL())?.origin ?? new URL(page.site.url).origin,
         pending: contents.isLoadingMainFrame(),

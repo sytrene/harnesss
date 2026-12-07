@@ -17,7 +17,10 @@ export const DEFAULT_SITES: readonly WorkspaceSite[] = [
   { id: 'redquill', name: 'RedQuill', url: 'https://www.redquill.net/' },
 ]
 
+export type WorkspaceRail = 'expanded' | 'icons' | 'hidden'
+
 export interface WorkspaceSnapshot {
+  readonly rail: WorkspaceRail
   readonly active: string
   readonly sites: readonly WorkspaceSite[]
   readonly page?: {
@@ -40,4 +43,5 @@ export type WorkspaceRequest =
   | { readonly kind: 'state' | 'settings' | 'home' | 'back' | 'forward' | 'reload' | 'external' }
   | { readonly kind: 'select' | 'remove', readonly id: string }
   | { readonly kind: 'add', readonly name: string, readonly url: string }
+  | { readonly kind: 'rail', readonly mode: WorkspaceRail }
   | { readonly kind: 'layout', readonly bounds: WorkspaceRectangle }

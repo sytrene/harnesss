@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { isIP } from 'node:net'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
-import { DEFAULT_SITES, HARNESS, type WorkspaceSite } from './workspace-model.ts'
+import { DEFAULT_SITES, HARNESS, type WorkspaceRail, type WorkspaceSite } from './workspace-model.ts'
 
 const CUSTOM_ID = /^custom-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u
 const MAX_CUSTOM_SITES = 48
@@ -28,9 +28,15 @@ function customSite(name: unknown, url: unknown, id: string): WorkspaceSite {
   return { id, name: trimmed, url: target.href }
 }
 
+/** Validate a persisted or renderer-supplied navigation mode. */
+export function isWorkspaceRail(value: unknown): value is WorkspaceRail {
+  return value === 'expanded' || value === 'icons' || value === 'hidden'
+}
+
 interface SavedWorkspace {
   readonly version: 1
   readonly active: string
+  readonly rail: WorkspaceRail
   readonly custom: readonly WorkspaceSite[]
 }
 
@@ -50,7 +56,8 @@ function decode(text: string): SavedWorkspace {
   })
   if (new Set(custom.map(site => site.id)).size !== custom.length) throw new Error('Duplicate Web App identifiers.')
   const active = [...DEFAULT_SITES, ...custom].some(site => site.id === value.active) ? value.active : HARNESS
-  return { version: 1, active, custom }
+  const rail = 'rail' in value && isWorkspaceRail(value.rail) ? value.rail : 'icons'
+  return { version: 1, active, custom, rail }
 }
 
 export class WorkspaceStorage {
@@ -59,7 +66,7 @@ export class WorkspaceStorage {
     try { data = decode(await readFile(path, 'utf8')) }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-      data = { version: 1, active: HARNESS, custom: [] }
+      data = { version: 1, active: HARNESS, custom: [], rail: 'icons' }
     }
     return new WorkspaceStorage(path, data)
   }
@@ -67,7 +74,12 @@ export class WorkspaceStorage {
   private constructor(private readonly path: string, private data: SavedWorkspace) {}
 
   get active(): string { return this.data.active }
+  get rail(): WorkspaceRail { return this.data.rail }
   get sites(): readonly WorkspaceSite[] { return [...DEFAULT_SITES, ...this.data.custom] }
+
+  async setRail(rail: WorkspaceRail): Promise<void> {
+    if (rail !== this.rail) await this.save({ ...this.data, rail })
+  }
 
   async select(id: string): Promise<void> {
     if (id !== HARNESS && !this.sites.some(site => site.id === id)) throw new Error('Web App not found.')

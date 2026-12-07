@@ -916,3 +916,11 @@
     transition-duration: 0s;
   }
 }
+
+:global(html[data-personal-desktop]) [data-harness-build-brand] {
+  display: none;
+}
+
+:global(html[data-personal-desktop]) .toggle .panelIcon {
+  opacity: 1;
+}
