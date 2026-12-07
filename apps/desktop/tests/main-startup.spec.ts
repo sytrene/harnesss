@@ -242,6 +242,7 @@ const harness = await vi.hoisted(async () => {
 
     get analyticsEnabled() { return analyticsEnabled },
     set analyticsEnabled(value: boolean) { analyticsEnabled = value; analyticsEnabledListener?.(value) },
+    get watchingAccount() { return accountListener !== undefined },
     watchAccount: (
       listener: (state: AccountView) => void, _failed: () => void, _expired: () => void,
       onAnalyticsEnabledChanged?: (enabled: boolean) => void,
@@ -546,7 +547,7 @@ describe('desktop main startup', () => {
     vi.stubEnv('DSH_TELEMETRY_DISABLED', undefined)
     await readyForUpdate()
     await harness.windows[0]!.shown.promise
-    expect(harness.watchAccount).not.toHaveBeenCalled()
+    expect(harness.watchingAccount).toBe(false)
     expect(harness.windows).toHaveLength(1)
     expect(harness.windows[0]!.isVisible()).toBe(true)
     expect(harness.app.setAsDefaultProtocolClient).toHaveBeenCalledWith('personal-ai-desktop')

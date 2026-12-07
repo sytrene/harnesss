@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { dump, load } from 'js-yaml'
+import { closeMockServers, mockServer, textEvents } from '../../../packages/llm/llm-pi-ai/tests/mock-server.ts'
 import assert from 'node:assert/strict'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
@@ -56,10 +58,26 @@ export async function smokeDesktopRuntime(
     packageManager: { pnpm: join(resourcesRuntime, 'primary-runtime', 'dependencies', 'pnpm', 'bin', 'pnpm.mjs'), nodeBin: join(resourcesRuntime, 'bin') },
   })
   let timer: ReturnType<typeof setTimeout> | undefined
+  let gateway: Awaited<ReturnType<typeof mockServer>> | undefined
   try {
     writeFileSync(join(home, 'npmrc'), '')
     const initialPatch = standalone ? fileURLToPath(new URL('../resources/standalone-profile.yml', import.meta.url)) : undefined
     createPluginProfile(profile, initialPatch)
+    const profilePatch = join(profile, 'cordis.patch.yml')
+    if (standalone) {
+      gateway = await mockServer([{ events: [...textEvents] }])
+      const entries = load(readFileSync(profilePatch, 'utf8')) as {
+        id: string
+        config?: { providers?: Record<string, unknown> }
+      }[]
+      const providers = entries.find(entry => entry.id === 'llm-pi-ai')?.config?.providers
+      assert.ok(providers?.venice, 'standalone profile must seed Venice')
+      providers['smoke-gateway'] = {
+        api: 'openai-completions', baseURL: `${gateway.url}/v1`, apiKeyEnv: 'VENICE_API_KEY',
+        models: [{ id: 'smoke-model' }],
+      }
+      writeFileSync(profilePatch, dump(entries))
+    }
     const pluginName = 'desktop-runtime-smoke-plugin'
     const plugin = join(home, pluginName)
     mkdirSync(plugin, { recursive: true })
@@ -134,6 +152,22 @@ export function apply(ctx) {
         response.end(inspect(error, { depth: 5 }))
       }
     } }))
+  ${standalone ? `ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: '/desktop-smoke-provider',
+    async handler(_request, response) {
+      try {
+        let text = ''
+        for await (const chunk of ctx.llm.stream({
+          provider: 'smoke-gateway', model: 'smoke-model',
+          messages: [{ role: 'user', content: [{ type: 'text', text: 'Return the smoke response' }] }],
+        })) {
+          if (chunk.type === 'text-delta') text += chunk.text
+        }
+        response.end(text)
+      } catch (error) {
+        response.statusCode = 500
+        response.end(inspect(error, { depth: 5 }))
+      }
+    } }))` : ''}
   for (const input of ${JSON.stringify(inputs)}) {
     ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: '/desktop-smoke-office/' + input.extension,
       async handler(_request, response) {
@@ -176,7 +210,7 @@ export function apply(ctx) {
   }
 }
 `)
-    writeFileSync(join(plugin, 'bundle.yml'), '- insert:\n    - id: desktop-runtime-smoke-plugin\n      name: desktop-runtime-smoke-plugin\n      inject: [webServer, officeKit, pluginManager, skills]\n')
+    writeFileSync(join(plugin, 'bundle.yml'), `- insert:\n    - id: desktop-runtime-smoke-plugin\n      name: desktop-runtime-smoke-plugin\n      inject: [webServer, officeKit, pluginManager, skills${standalone ? ', llm' : ''}]\n`)
     cpSync(plugin, join(profile, 'node_modules', pluginName), { recursive: true })
     const manifest = JSON.parse(readFileSync(join(profile, 'package.json'), 'utf8')) as {
       dependencies?: Record<string, string>
@@ -185,7 +219,9 @@ export function apply(ctx) {
     manifest.dependencies = { ...manifest.dependencies, [pluginName]: `file:${plugin}` }
     manifest.dsh.profile.bundles.push(pluginName)
     writeFileSync(join(profile, 'package.json'), JSON.stringify(manifest))
-    appendFileSync(join(profile, 'cordis.patch.yml'), '\n- id: webserver\n  config:\n    host: 127.0.0.1\n    port: 0\n')
+    const webServerPatch = '- id: webserver\n  config:\n    host: 127.0.0.1\n    port: 0\n'
+    if (standalone) appendFileSync(profilePatch, `\n${webServerPatch}`)
+    else writeFileSync(profilePatch, webServerPatch)
     const ready = await Promise.race([host.start(), new Promise<never>((_, reject) => {
       timer = setTimeout(() => { reject(new Error('desktop runtime: Host readiness exceeded 120 seconds')) }, 120_000)
     })])
@@ -214,7 +250,14 @@ export function apply(ctx) {
       const credentials = await rpc('credentials/describe', { refs: ['VENICE_API_KEY'] }) as Record<string, { configured: boolean }>
       assert.equal(credentials.VENICE_API_KEY?.configured, true)
       assert.equal((await rpc('account/getState') as { status: string }).status, 'signed-out')
-      console.log('desktop runtime: signed-out Host exposes Venice and stores its API credential through the generic provider flow')
+      const inference = await fetch(new URL('/desktop-smoke-provider', ready.url), {
+        headers: { cookie }, signal: AbortSignal.timeout(30_000),
+      })
+      assert.equal(inference.status, 200)
+      assert.equal(await inference.text(), 'hello')
+      assert.deepEqual(gateway?.paths, ['/v1/chat/completions'])
+      assert.equal(gateway?.headers[0]?.authorization, 'Bearer local-ci-smoke-key')
+      console.log('desktop runtime: signed-out Host exposes Venice and completes OpenAI-compatible inference with a managed API credential')
     }
     const response = await fetch(new URL('/', ready.url), { headers: { cookie } })
     if (response.status !== 200 || !(await response.text()).includes('<html')) {
@@ -262,6 +305,7 @@ export function apply(ctx) {
   } finally {
     clearTimeout(timer)
     try { await host.stop() } finally {
+      if (standalone) await closeMockServers()
       await rm(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 })
     }
   }
