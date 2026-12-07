@@ -1,0 +1,122 @@
+name: Personal AI Desktop · Windows baseline
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_installer:
+        description: Build an unsigned installer using the configured test policy origins
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  baseline:
+    runs-on: windows-2025
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      BASELINE_SHA: da0d9842537f4ce472691d53ad9467eaa5a0b0a8
+      DSH_TELEMETRY_DISABLED: '1'
+    steps:
+      - name: Check out the upstream baseline
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.BASELINE_SHA }}
+          persist-credentials: false
+      - name: Verify source and enable symlinks
+        run: |
+          $logs = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'dsh-baseline-logs')
+          $head = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $head -ne $env:BASELINE_SHA) {
+            throw "Unexpected source commit: $head"
+          }
+          $head | Set-Content (Join-Path $logs.FullName 'source-sha.txt')
+          $changes = git status --porcelain
+          if ($LASTEXITCODE -ne 0 -or $changes) { throw 'Cannot verify a clean baseline checkout.' }
+          reg add 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock' /t REG_DWORD /f /v AllowDevelopmentWithoutDevLicense /d 1
+          exit $LASTEXITCODE
+      - uses: pnpm/action-setup@v5.0.0
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: '24.22.3'
+      - uses: actions/setup-dotnet@v5.4.0
+        if: inputs.build_installer
+        with:
+          dotnet-version: '10.0.x'
+      - name: Install locked dependencies
+        run: |
+          pnpm install --frozen-lockfile 2>&1 |
+            Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'dsh-baseline-logs/install.log')
+          exit $LASTEXITCODE
+      - name: Build using the upstream Windows gate
+        run: |
+          pnpm run check:ci:windows-blocking 2>&1 |
+            Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'dsh-baseline-logs/windows-build.log')
+          exit $LASTEXITCODE
+      - name: Test Desktop updater versions
+        run: |
+          node --test apps/desktop/tests/updates/electron-updater/versions.test.mjs 2>&1 |
+            Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'dsh-baseline-logs/updater-test.log')
+          exit $LASTEXITCODE
+      - name: Check Desktop updater dependencies
+        run: |
+          node apps/desktop/tests/updates/electron-updater/check-versions.mjs 2>&1 |
+            Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'dsh-baseline-logs/updater-versions.log')
+          exit $LASTEXITCODE
+      - name: Configure the upstream unsigned test package
+        if: inputs.build_installer
+        env:
+          POLICY_ORIGIN: ${{ vars.DSH_DESKTOP_MANDATORY_UPDATE_TEST_ORIGIN }}
+          AUTH_ORIGIN: ${{ vars.DSH_DESKTOP_TEST_AUTH_ORIGIN }}
+        run: |
+          function Get-HttpsOrigin($name, $value) {
+            $uri = $null
+            if (-not [uri]::TryCreate($value, [UriKind]::Absolute, [ref]$uri) -or
+                $uri.Scheme -ne 'https' -or -not $uri.Host -or $uri.UserInfo -or
+                $uri.AbsolutePath -ne '/' -or $uri.Query -or $uri.Fragment) {
+              throw "Configure repository variable $name with an approved HTTPS origin."
+            }
+            return $uri.GetLeftPart([UriPartial]::Authority)
+          }
+          $policy = Get-HttpsOrigin 'DSH_DESKTOP_MANDATORY_UPDATE_TEST_ORIGIN' $env:POLICY_ORIGIN
+          $auth = Get-HttpsOrigin 'DSH_DESKTOP_TEST_AUTH_ORIGIN' $env:AUTH_ORIGIN
+          $settings = @{ allowedAuthOrigins = @($auth) } | ConvertTo-Json -Compress
+          @(
+            'DSH_DESKTOP_APP_ID=com.deepseek.dsh'
+            'DSH_DESKTOP_AUTO_UPDATE_ENV=test'
+            "DSH_DESKTOP_MANDATORY_UPDATE_TEST_ORIGIN=$policy"
+            "DSH_DESKTOP_MANDATORY_UPDATE_CONFIG=$settings"
+          ) | Set-Content -Encoding utf8 apps/desktop/.env.windows
+      - name: Check Windows packaging prerequisites
+        if: inputs.build_installer
+        run: |
+          pnpm run package:desktop:win:x64:unsigned --check 2>&1 |
+            Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'dsh-baseline-logs/package-check.log')
+          exit $LASTEXITCODE
+      - name: Build the installer and smoke-test the bundled runtime
+        if: inputs.build_installer
+        run: |
+          pnpm run package:desktop:win:x64:unsigned 2>&1 |
+            Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'dsh-baseline-logs/package.log')
+          exit $LASTEXITCODE
+      - name: Upload unsigned Windows installer
+        if: inputs.build_installer
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: dsh-windows-x64-unsigned-${{ github.run_id }}-${{ github.run_attempt }}
+          path: apps/desktop/.desktop-build/targets/win-x64/unsigned-artifacts/*.exe
+          if-no-files-found: error
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: dsh-windows-baseline-logs-${{ github.run_id }}-${{ github.run_attempt }}
+          include-hidden-files: true
+          path: |
+            ${{ runner.temp }}/dsh-baseline-logs/
+            apps/desktop/.desktop-build/packaging-runs/
+          if-no-files-found: warn
