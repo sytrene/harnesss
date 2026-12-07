@@ -1,14 +1,15 @@
 /** Installed launcher scripts preserve terminal invocation through a minimal runtime fixture. */
 
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { expect, it, onTestFinished } from 'vitest'
 import { prepareDesktopCli } from '../scripts/prepare-cli.ts'
+import { DEFAULT_DESKTOP_PRODUCT_NAME, desktopExecutableName, standaloneDesktop } from '../src/standalone-desktop.ts'
 
-function fixture() {
+function fixture(productName = DEFAULT_DESKTOP_PRODUCT_NAME) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'dsh-cli-launcher-')))
   const children: ChildProcessWithoutNullStreams[] = []
   const exits: Promise<unknown>[] = []
@@ -23,8 +24,9 @@ function fixture() {
   const platform = process.platform === 'win32' ? 'win32' : 'darwin'
   const resources = join(application, ...platform === 'darwin' ? ['Contents', 'Resources'] : ['resources'])
   const cli = join(resources, 'runtime', 'cli')
-  prepareDesktopCli(cli, platform)
-  const electron = join(application, ...platform === 'darwin' ? ['Contents', 'MacOS', 'DeepSeek Harness'] : ['DeepSeek Harness.exe'])
+  prepareDesktopCli(cli, platform, productName)
+  const executableName = desktopExecutableName(productName, platform)
+  const electron = join(application, ...platform === 'darwin' ? ['Contents', 'MacOS', executableName] : [executableName])
   mkdirSync(dirname(electron), { recursive: true })
   if (platform === 'win32') copyFileSync(process.execPath, electron)
   else symlinkSync(process.execPath, electron)
@@ -84,4 +86,19 @@ it.skipIf(process.platform === 'win32')('resolves chained command symlinks witho
   run.child.stdin.end()
   expect(await run.closed, run.stderr()).toBe(23)
   expect(JSON.parse(run.stdout())).toMatchObject({ args, cwd: f.root, nodeMode: '1' })
+})
+
+it('renders the packaged application filename instead of the default product name', () => {
+  const f = fixture(standaloneDesktop.productName)
+  const launcher = readFileSync(f.command, 'utf8')
+  expect(launcher).toContain(`${standaloneDesktop.productName}${process.platform === 'win32' ? '.exe' : ''}`)
+  expect(launcher).not.toContain(DEFAULT_DESKTOP_PRODUCT_NAME)
+})
+
+it.skipIf(process.platform !== 'win32')('launches the standalone product executable', async () => {
+  const f = fixture(standaloneDesktop.productName)
+  const run = f.start(['standalone'])
+  run.child.stdin.end()
+  expect(await run.closed, run.stderr()).toBe(23)
+  expect(JSON.parse(run.stdout())).toMatchObject({ args: ['standalone'], nodeMode: '1' })
 })

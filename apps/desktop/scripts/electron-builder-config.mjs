@@ -27,7 +27,7 @@ import {
 } from '@deepseek-ai/dsh-desktop-publisher/desktop-auto-update-environment.mjs'
 import { resolveDesktopBuildCommit } from './desktop-build-commit.mjs'
 import { resolveDesktopBuildVersion } from './desktop-build-version.mjs'
-import { standaloneDesktop } from '../src/standalone-desktop.ts'
+import { desktopProductName, standaloneDesktop } from '../src/standalone-desktop.ts'
 import { resolveDesktopPolicyEnvironment } from './desktop-policy-environment.mjs'
 import { desktopArtifactOutput, desktopTargetBuildPaths, resolveDesktopBuildTarget } from './desktop-build-paths.mjs'
 import { installWindowsDirectoryInstaller } from './windows-directory-installer.mjs'
@@ -121,7 +121,7 @@ export function createElectronBuilderConfig(
     appId,
     protocols: [standalone
       ? { name: standaloneDesktop.productName, schemes: [standaloneDesktop.protocol] }
-      : { name: 'DeepSeek Harness', schemes: ['dsh'] }],
+      : { name: desktopProductName(false), schemes: ['dsh'] }],
     extraMetadata: {
       dshDesktopAppId: appId,
       ...(standalone ? { name: standaloneDesktop.packageName, dshDesktopStandalone: true } : {}),
@@ -130,7 +130,7 @@ export function createElectronBuilderConfig(
       ...buildVersion === productVersion ? {} : { version: buildVersion },
       ...packaged === undefined ? {} : { dshBuildCommit: packaged.commit, dshBuildDirty: packaged.dirty },
     },
-    productName: standalone ? standaloneDesktop.productName : 'DeepSeek Harness',
+    productName: desktopProductName(standalone),
     // The default copyright uses author.name; this line names the product instead.
     copyright: `Copyright © ${new Date().getFullYear()} \${productName}`,
     // Unsigned builds carry their own suffix so a shared file can never pass for a release artifact.

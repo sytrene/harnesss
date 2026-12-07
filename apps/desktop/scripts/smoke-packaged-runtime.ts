@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { promisify } from 'node:util'
-import { standaloneDesktop } from '../src/standalone-desktop.ts'
+import { desktopExecutableName, desktopProductName, standaloneDesktop } from '../src/standalone-desktop.ts'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { desktopArtifactOutput, resolveDesktopBuildTarget, resolveDesktopTargetBuildPaths } from './desktop-build-paths.mjs'
@@ -23,7 +23,7 @@ const artifacts = desktopArtifactOutput(paths, {
 const application = windows ? join(artifacts, 'win-unpacked')
   : join(artifacts, target === 'mac-arm64' ? 'mac-arm64' : 'mac', 'DeepSeek Harness.app', 'Contents')
 const resources = join(application, windows ? 'resources' : 'Resources')
-const executable = windows ? join(application, standalone ? `${standaloneDesktop.productName}.exe` : 'DeepSeek Harness.exe') : join(application, 'MacOS', 'DeepSeek Harness')
+const executable = join(application, windows ? '' : 'MacOS', desktopExecutableName(desktopProductName(standalone), windows ? 'win32' : 'darwin'))
 const descriptor = await verifyDesktopRuntime(paths.dsh, readDesktopRuntime(paths.dsh).release.version,
   resolveDesktopPackageTarget(target))
 if (standalone) {
