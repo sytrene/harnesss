@@ -13,6 +13,9 @@ on:
 permissions:
   contents: read
 
+env:
+  DSH_EXPERIMENTAL_TYPESCRIPT_COMPILER: ${{ vars.DSH_EXPERIMENTAL_TYPESCRIPT_COMPILER }}
+
 concurrency:
   group: personal-desktop-windows-standalone-${{ github.ref }}
   cancel-in-progress: true
@@ -33,6 +36,8 @@ jobs:
         with:
           node-version: '24.22.3'
       - run: pnpm install --frozen-lockfile
+      - name: Prepare the upstream Linux sandbox test dependency
+        run: bash scripts/prepare-ci-bubblewrap.sh
       - name: Run the keyless repository test suite
         shell: bash
         run: |
