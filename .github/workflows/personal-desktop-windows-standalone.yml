@@ -2,7 +2,7 @@ name: Personal AI Desktop · Windows standalone
 
 on:
   push:
-    branches: [personal-ai-desktop/windows-standalone]
+    branches: [personal-ai-desktop/windows-standalone, personal-ai-desktop/workspace]
   workflow_dispatch:
 
 permissions:
@@ -45,10 +45,19 @@ jobs:
       - name: Check standalone packaging configuration and tools
         run: pnpm run package:desktop:win:x64:standalone --check
       - name: Build the unsigned Windows x64 installer and smoke-test the bundled runtime
-        run: pnpm run package:desktop:win:x64:standalone
+        run: |
+          $arguments = @('run', 'package:desktop:win:x64:standalone')
+          if ($env:GITHUB_REF_NAME -eq 'personal-ai-desktop/workspace') {
+            $prefix = node --input-type=module -e "import { desktopBuildVersionPrefix } from './apps/desktop/scripts/desktop-build-version.mjs'; import { readFileSync } from 'node:fs'; console.log(desktopBuildVersionPrefix(JSON.parse(readFileSync('apps/desktop/package.json', 'utf8')).version))"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $stamp = [DateTime]::UtcNow.ToString('yyyyMMdd')
+            $arguments += @('--build-version', "$prefix$stamp.$env:GITHUB_RUN_NUMBER.$env:GITHUB_RUN_ATTEMPT")
+          }
+          pnpm @arguments
+          exit $LASTEXITCODE
       - name: Run packaging, signed-out startup and Provider regressions
         run: |
-          pnpm exec vitest run apps/desktop/tests/package-target.spec.ts apps/desktop/tests/desktop-package-environment.spec.ts apps/desktop/tests/installer-packaging.spec.ts apps/desktop/tests/main-startup.spec.ts apps/desktop/tests/welcome-host.spec.ts apps/desktop/tests/smoke-runtime.spec.ts packages/llm/llm-pi-ai/tests/egress.spec.ts 2>&1 |
+          pnpm exec vitest run apps/desktop/tests/package-target.spec.ts apps/desktop/tests/desktop-package-environment.spec.ts apps/desktop/tests/installer-packaging.spec.ts apps/desktop/tests/main-startup.spec.ts apps/desktop/tests/welcome-host.spec.ts apps/desktop/tests/smoke-runtime.spec.ts apps/desktop/tests/workspace.spec.ts packages/llm/llm-pi-ai/tests/egress.spec.ts 2>&1 |
             Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'standalone-logs/tests.log')
           exit $LASTEXITCODE
       - name: Check unsigned installer and write SHA-256
