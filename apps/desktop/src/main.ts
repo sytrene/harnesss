@@ -75,6 +75,8 @@ import { DesktopQuitConfirmation } from './quit-confirmation.ts'
 import { DesktopTray } from './tray.ts'
 import { DesktopBackgroundNotice } from './background-notice.ts'
 import { standaloneDesktop } from './standalone-desktop.ts'
+import { HARNESS, WORKSPACE_IPC } from './workspace-model.ts'
+import { WorkspaceViews } from './workspace-views.ts'
 
 const standalone = app.isPackaged && (app.name === standaloneDesktop.productName || app.name === standaloneDesktop.packageName)
 const externalProtocol = standalone ? standaloneDesktop.protocol : 'dsh'
@@ -428,6 +430,8 @@ async function main(): Promise<void> {
   let startup: Promise<void> | undefined
   let workspaceRecovery: Promise<void> | undefined
   let mainWindow: BrowserWindow | undefined
+  let workspace: { readonly owner: BrowserWindow, readonly ready: Promise<WorkspaceViews> } | undefined
+  let workspaceViews: WorkspaceViews | undefined
   let welcomeWindow: BrowserWindow | undefined
   const installFileDrag = (): (() => Promise<void>) => installDesktopFileDrag(
     event => assertProductSender(event),
@@ -484,11 +488,16 @@ async function main(): Promise<void> {
     parent = currentDialogWindow()): Promise<Electron.MessageBoxReturnValue> => {
     const controller = new AbortController()
     ordinaryDialogs.add(controller)
+    const views = workspaceViews
+    views?.setPaused(true)
     try {
       if (parent === undefined) return { response: options.cancelId ?? 0, checkboxChecked: false }
       return await updateDialog.show(parent, { ...options, signal: controller.signal })
     }
-    finally { ordinaryDialogs.delete(controller) }
+    finally {
+      ordinaryDialogs.delete(controller)
+      if (ordinaryDialogs.size === 0) views?.setPaused(false)
+    }
   }
   // Copy comes from the same locale as the update prompts so the dialog
   // chrome and its content never mix languages.
@@ -889,6 +898,31 @@ async function main(): Promise<void> {
     }
     if (typeof message !== 'string') throw new Error('dsh desktop: startup failure must be text')
     reportFatal(new Error(message), 'web-boot')
+  })
+
+  ipcMain.handle(WORKSPACE_IPC.request, async (event, command: unknown) => {
+    const owner = assertProductSender(event)
+    if (!standalone || isQuitting()) return null
+    let connection = workspace
+    if (connection?.owner !== owner) {
+      const ready = WorkspaceViews.open(owner, join(app.getPath('userData'), 'web-apps.json'), () => {
+        const menu = Menu.buildFromTemplate([shortcuts.settingsMenuItem(
+          currentDesktopLocale().messages.settingsMenu, enteredWorkspace && !isMandatory(), () => { focusPrimaryWindow() },
+        )])
+        menu.items[0]?.click()
+      })
+      const opening = { owner, ready }
+      workspace = opening
+      connection = opening
+      try {
+        const views = await ready
+        if (workspace === opening) workspaceViews = views
+      } catch (error) {
+        if (workspace === opening) workspace = undefined
+        throw error
+      }
+    }
+    return (await connection.ready).request(command)
   })
 
   ipcMain.handle(DESKTOP_IPC.browserAcquire, (event, workspace: unknown) => {
@@ -1310,7 +1344,10 @@ async function main(): Promise<void> {
       : { label: currentDesktopLocale().messages.aboutMenu, role: 'about' },
     { type: 'separator' },
     shortcuts.settingsMenuItem(currentDesktopLocale().messages.settingsMenu,
-      enteredWorkspace && !isMandatory(), () => { focusPrimaryWindow() }),
+      enteredWorkspace && !isMandatory(), () => {
+        focusPrimaryWindow()
+        if (workspaceViews !== undefined) void workspaceViews.request({ kind: 'select', id: HARNESS }).catch(console.error)
+      }),
     { type: 'separator' },
     ...standalone ? [] : [
       { label: currentDesktopLocale().messages.checkUpdatesMenu, click: () => { void openUpdatePrompt(true) } },
@@ -1455,6 +1492,8 @@ async function main(): Promise<void> {
     window.on('closed', () => {
       if (mainWindow !== window) return
       mainWindow = undefined
+      workspace = undefined
+      workspaceViews = undefined
       void textures.reset().catch((error: unknown) => { console.error('Shared texture cleanup failed', error) })
     })
     window.webContents.on('console-message', (details) => {
@@ -1657,9 +1696,11 @@ async function main(): Promise<void> {
     if (quitting) return
     event.preventDefault()
     if (skipQuitConfirmation || sessionEnding) { finishQuit(); return }
+    workspaceViews?.setPaused(true)
     void quitConfirmation.confirm().then((approved) => {
       if (quitting || shellInstallerOwnsQuit) return
       if (approved) { finishQuit(); return }
+      workspaceViews?.setPaused(false)
       // A quit that started from closing the welcome window destroyed it; a cancelled quit needs it back.
       if (!standalone && !enteredWorkspace && !recovery.active) void showWelcome().catch((error: unknown) => { reportFatal(error, 'main') })
     }).catch((error: unknown) => { console.error(error); if (!quitting && !shellInstallerOwnsQuit) finishQuit() })
