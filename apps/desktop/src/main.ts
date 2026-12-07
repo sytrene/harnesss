@@ -74,7 +74,7 @@ import { DesktopUpdateOverlays } from './update-overlay.ts'
 import { DesktopQuitConfirmation } from './quit-confirmation.ts'
 import { DesktopTray } from './tray.ts'
 import { DesktopBackgroundNotice } from './background-notice.ts'
-import { standaloneDesktop } from './standalone-desktop.mjs'
+import { standaloneDesktop } from './standalone-desktop.ts'
 
 const standalone = app.isPackaged && (app.name === standaloneDesktop.productName || app.name === standaloneDesktop.packageName)
 const externalProtocol = standalone ? standaloneDesktop.protocol : 'dsh'
